@@ -426,7 +426,16 @@ export const register: Register = (on, options) => {
             {g.list.map((t, i) => (
               <Box key={t.id} flexDirection="column">
               {g.s === undefined && (i === 0 || g.list[i - 1]?.status !== t.status) && (
-                <Text color={COLOR[t.status]} size="caption">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
+                <Box key={'sh-' + t.id} flexDirection="row" gap={1}>
+                  <Text color={COLOR[t.status]} size="caption">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
+                  {t.status === 'done' && !isHide && (
+                    <Box key={'sseen-box-' + g.key}>
+                      <Button key={'sseen-' + g.key} plain hover={{ underline: true }} onPress={() => markSeen($, g.list.filter(x => x.status === 'done'))}>
+                        <Text color="#4a90d9" size="caption">見た</Text>
+                      </Button>
+                    </Box>
+                  )}
+                </Box>
               )}
               <Box flexDirection="row" gap={0}>
                 <Box width={cols ? titleW + 5 : undefined} flexGrow={cols ? 0 : 1} flexShrink={0}>
