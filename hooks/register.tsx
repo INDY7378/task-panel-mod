@@ -327,6 +327,8 @@ const normTitle = (x: string) => x.toLowerCase().replace(/[\s　・、。,.:：�
 function nearlySame(a: string, b: string): boolean {
   const x = normTitle(a), y = normTitle(b)
   if (x === '' || y === '') return false
+  // 数字がちがえば別の題（例：5200へ と 5180へ）
+  if ((x.match(/\d+/g) ?? []).join(',') !== (y.match(/\d+/g) ?? []).join(',')) return false
   if (x === y) return true
   if (Math.min(x.length, y.length) < 6 || Math.abs(x.length - y.length) > 2) return false
   // 字の差が 2 つまでなら「ほとんど同じ」
@@ -345,9 +347,10 @@ export function problems(b: Board, now: number): Map<string, string[]> {
   const add = (id: string, why: string) => { const l = out.get(id) ?? []; if (!l.includes(why)) l.push(why); out.set(id, l) }
   const live = b.tasks.filter(t => t.status !== 'done')
   for (const t of live) {
-    if (t.status === 'doing' && b.act !== undefined && !isLive(t, b, now)) {
-      if (t.workers && t.workers.length > 0) add(t.id, '係は止まっている：係が動いていない（未着手・保留・確認待ちへ）')
-      else add(t.id, '止まっている対応中：動いた印が無い（未着手か保留へ）')
+    // 番待ち（ブラウザの番待ちなど）は対応中のまま置く決まり（2026-12-06）。note に「待ち」があれば見ない
+    if (t.status === 'doing' && b.act !== undefined && !isLive(t, b, now) && !/待ち/.test(t.note ?? '')) {
+      if (t.workers && t.workers.length > 0) add(t.id, '係は止まっている：係が動いていない（まだ動くなら note に何を待つかを書く）')
+      else add(t.id, '止まっている対応中：動いた印が無い（まだ動くなら note に何を待つかを書く）')
     }
     if (t.status === 'check' && t.note && WORK_NOTE.test(t.note)) add(t.id, '確認待ちは利用者が見る・決める・答える物だけ（係や自分の作業なら対応中・未着手へ）')
   }
@@ -584,7 +587,6 @@ export const register: Register = (on, options) => {
     for (const t of shown) { const o = ownerOf(t, b); if (!owners.includes(o)) owners.push(o) }
     const sgroups = owners.map(o => ({ o, list: shown.filter(t => ownerOf(t, b) === o) }))
     const nowR = await $.clock.now()
-    const probs = problems(b, nowR)
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
@@ -656,17 +658,10 @@ export const register: Register = (on, options) => {
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
                       <Text color={COLOR[t.status]}>▎</Text>
-                      {probs.has(t.id) && <Text color="#e5a04b" weight="bold">！</Text>}
                       <Text dimColor={t.status === 'done' || (!isLive(t, b, nowR) && isStale(t, b, nowR))} color={isLive(t, b, nowR) ? COLOR.doing : undefined} weight={isLive(t, b, nowR) ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
                 </Box>
-                {probs.has(t.id) && (
-                  // ！の行にマウスを乗せると、直すべき理由が下に重なって出る
-                  <Box position="absolute" top={1} left={2} right={0} display="none" hover={{ display: 'flex' }} backgroundColor="#2b2b2b" borderStyle="round" borderColor="#e5a04b" paddingX={1}>
-                    <Text size="footnote">{(probs.get(t.id) ?? []).join(NL)}</Text>
-                  </Box>
-                )}
                 {(isPri || isPct) && <Text dimColor>│ </Text>}
                 {isPri && (
                   <Box width={3} flexShrink={0}>

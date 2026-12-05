@@ -31,6 +31,9 @@ test('見張り：止まった対応中・作業の確認待ち・同じ題を�
       { id: 'd1', title: 'ボスの絵の直し', status: 'todo' },
       { id: 'd2', title: 'ボスの絵の直し２', status: 'hold' },
       { id: 'fin', title: '止まった作業', status: 'done' },
+      { id: 'wait', title: '番待ちの作業', status: 'doing', sessions: ['bbb'], note: 'ブラウザの番待ち' },
+      { id: 'n1', title: '今日の分を5200へ', status: 'todo' },
+      { id: 'n2', title: '今日の分を5180へ', status: 'todo' },
     ],
   }
   const p = problems(b, now)
@@ -42,4 +45,7 @@ test('見張り：止まった対応中・作業の確認待ち・同じ題を�
   expect(p.get('d1')?.[0]).toMatch(/1 行にまとめる/)
   expect(p.get('d2')?.[0]).toMatch(/1 行にまとめる/)
   expect(p.has('fin')).toBe(false)
+  expect(p.has('wait')).toBe(false)
+  expect(p.has('n1')).toBe(false)
+  expect(p.has('n2')).toBe(false)
 })
