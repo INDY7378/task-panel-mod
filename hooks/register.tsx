@@ -385,12 +385,14 @@ export const register: Register = (on, options) => {
     const pills = (
       <Box flexDirection="row" gap={2} alignItems="flex-end">
         {(['doing', 'check', 'hold', 'todo'] as TaskStatus[]).map(st => (
-          <Button key={st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
-            <Box flexDirection="row" gap={1} alignItems="flex-end">
+          <Box key={st} flexDirection="row" gap={1} alignItems="flex-end">
+            <Button key={'pn-' + st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
               <Text color={COLOR[st]} size="title" weight="bold" tabular>{String(cnt(st))}</Text>
+            </Button>
+            <Button key={'pl-' + st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
               <Text dimColor size="caption">{LABEL[st]}</Text>
-            </Box>
-          </Button>
+            </Button>
+          </Box>
         ))}
         <Box key="rest" flexDirection="row" gap={1} alignItems="flex-end">
           <Text color="#4a90d9" size="title" weight="bold" tabular>{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
