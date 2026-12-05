@@ -385,10 +385,12 @@ export const register: Register = (on, options) => {
     const pills = (
       <Box flexDirection="row" gap={2} alignItems="flex-end">
         {(['doing', 'check', 'hold', 'todo'] as TaskStatus[]).map(st => (
-          <Box key={st} flexDirection="row" gap={1} alignItems="flex-end">
-            <Text color={COLOR[st]} size="title" weight="bold" tabular>{String(cnt(st))}</Text>
-            <Text dimColor size="caption">{LABEL[st]}</Text>
-          </Box>
+          <Button key={st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
+            <Box flexDirection="row" gap={1} alignItems="flex-end">
+              <Text color={COLOR[st]} size="title" weight="bold" tabular>{String(cnt(st))}</Text>
+              <Text dimColor size="caption">{LABEL[st]}</Text>
+            </Box>
+          </Button>
         ))}
         <Box key="rest" flexDirection="row" gap={1} alignItems="flex-end">
           <Text color="#4a90d9" size="title" weight="bold" tabular>{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
@@ -430,7 +432,9 @@ export const register: Register = (on, options) => {
               <Box key={t.id} flexDirection="column">
               {g.s === undefined && (i === 0 || g.list[i - 1]?.status !== t.status) && (
                 <Box key={'sh-' + t.id} flexDirection="row" gap={1}>
-                  <Text color={COLOR[t.status]} size="caption">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
+                  <Button key={'sq-' + t.id} plain hover={{ underline: true }} onPress={() => quoteAll($, t.status, g.list.filter(x => x.status === t.status))}>
+                    <Text color={COLOR[t.status]} size="caption">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
+                  </Button>
                   {t.status === 'done' && !isHide && (
                     <Box key={'sseen-box-' + g.key}>
                       <Button key={'sseen-' + g.key} plain hover={{ underline: true }} onPress={() => markSeen($, g.list.filter(x => x.status === 'done'))}>
