@@ -532,13 +532,13 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
         {isOpts && (
-          <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-end">
+          <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
               <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
               <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
               <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>理由</Text></Button>
               <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了自動削除</Text></Button>
               <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション順</Text></Button>
-              <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>この窓だけ</Text></Button>
+              <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッション</Text></Button>
               <Button key="band-btn" variant="secondary" onPress={() => togglePref($, 'band')}><Text color={isBand ? ON_COLOR : undefined} dimColor={!isBand} weight={isBand ? 'semibold' : undefined}>入力欄の上</Text></Button>
           </Box>
         )}
