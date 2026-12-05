@@ -182,6 +182,14 @@ async function toggleFold($: EngineInterface, o: string): Promise<void> {
 }
 
 async function toggleHide($: EngineInterface): Promise<void> {
+  // 自動削除で消えた完了は「見た」とみなす：切る前に、もう消えている完了へ見た印を付ける（切っても出てこない）
+  if (await read($, autoHide)) {
+    const b = await read($, board)
+    const now = await $.clock.now()
+    const limit = b.doneHideMinutes * 60_000
+    const gone = b.tasks.filter(t => t.status === 'done' && !(t.doneAt && now - Date.parse(t.doneAt) < limit))
+    if (gone.length > 0) await markSeen($, gone)
+  }
   await update($, autoHide, v => !v)
   await load($)
 }
@@ -202,7 +210,8 @@ function visible(b: Board, now: number, hide: boolean, seenList: string[] = [], 
     .filter(t => !mineOnly || !t.sessions || t.sessions.includes(MY_ID))
     .filter(t => {
       if (t.status !== 'done') return true
-      if (!hide) return !seenSet.has(seenKey(t))
+      if (seenSet.has(seenKey(t))) return false
+      if (!hide) return true
       const at = t.doneAt ? Date.parse(t.doneAt) : NaN
       return Number.isFinite(at) && now - at < limit
     })
