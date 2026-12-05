@@ -227,12 +227,21 @@ function visible(b: Board, now: number, hide: boolean, seenList: string[] = [], 
 const ACT_PREFIX = 'act:'
 const NAME_PREFIX = 'name:'
 const ACT_EVERY = 20_000
-const LIVE_MS = 120_000 // これ以内に動いていれば「動いている」
+const LIVE_MS = 60_000 // これ以内に動いていれば「動いている」（動いている間は 15 秒ごとに印を付けるので、止まれば 1 分ほどで分かる。12-06 利用者「リアルタイムで」）
 const MANUAL_MS = 600_000 // 手で書いた active も、係がこれ以上止まっていれば黄色にしない
 const STALE_MS = 30 * 60_000 // 対応中のまま、これ以上書きかわらなければ、くすませる
 const FORGET_MS = 86_400_000 // 1 日動いていない記録は消す
 let lastTouch = 0
 
+/**
+ * 裏の作業を待っている間か（2026-12-06 利用者「係は止まっている、は合ってるの？」）：
+ * 係が全部のテストなどを裏で回して終わりを待つ間は、道具を使わないので「動いた印」が付かず、見張りが「止まっている」と誤って出した。
+ * ターンの終わり（Stop）に、裏で動いている作業があれば、その間は 15 秒ごとに「動いた印」を付ける。次のターンの終わりで消える。長くても 3 時間まで
+ */
+let bgUntil = 0
+/** セッションが今動いているか（session.state の busy）。長い道具の 1 回の間も、道具の印が付かないため */
+let busy = false
+const BG_MAX_MS = 3 * 60 * 60_000
 async function touch($: EngineInterface): Promise<void> {
   if (MY_ID === '') return
   try {
@@ -311,6 +320,55 @@ function isStale(t: Task, b: Board, now: number): boolean {
   return t.status === 'doing' && at !== undefined && now - at > STALE_MS
 }
 /** 担当の見出し：行の session からセッションの今の名前を引く。分からなければ owner の文字 */
+// ── 一覧の見張り：直すべき行を見つける（15 秒ごとに読んだ一覧をそのまま使い、新しく読みこまない） ──
+// 確認待ち（check）は利用者が見る・決める・答える物だけ。係や自分の作業に読める理由は引っかける
+const WORK_NOTE = /係が|係の|係に|調べ中|調べている|作っている|作成中|直している|直し中|あとに回す|進めている|実装中|書いている|待ち合わせ中/
+const normTitle = (x: string) => x.toLowerCase().replace(/[\s　・、。,.:：「」『』（）()【】\-〜~!！?？]/g, '')
+function nearlySame(a: string, b: string): boolean {
+  const x = normTitle(a), y = normTitle(b)
+  if (x === '' || y === '') return false
+  if (x === y) return true
+  if (Math.min(x.length, y.length) < 6 || Math.abs(x.length - y.length) > 2) return false
+  // 字の差が 2 つまでなら「ほとんど同じ」
+  const p = [...x], q = [...y]
+  let prev = Array.from({ length: q.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= p.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= q.length; j++) cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (p[i - 1] === q[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return prev[q.length]! <= 2
+}
+/** 行ごとの「直すべき理由」。done の行は見ない */
+export function problems(b: Board, now: number): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const add = (id: string, why: string) => { const l = out.get(id) ?? []; if (!l.includes(why)) l.push(why); out.set(id, l) }
+  const live = b.tasks.filter(t => t.status !== 'done')
+  for (const t of live) {
+    if (t.status === 'doing' && b.act !== undefined && !isLive(t, b, now)) {
+      if (t.workers && t.workers.length > 0) add(t.id, '係は止まっている：係が動いていない（未着手・保留・確認待ちへ）')
+      else add(t.id, '止まっている対応中：動いた印が無い（未着手か保留へ）')
+    }
+    if (t.status === 'check' && t.note && WORK_NOTE.test(t.note)) add(t.id, '確認待ちは利用者が見る・決める・答える物だけ（係や自分の作業なら対応中・未着手へ）')
+  }
+  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+    const a = live[i]!, c = live[j]!
+    if (nearlySame(a.title, c.title)) { add(a.id, '同じ題の行がある：1 行にまとめる'); add(c.id, '同じ題の行がある：1 行にまとめる') }
+  }
+  return out
+}
+const isMineRow = (t: Task) => MY_ID !== '' && [...(t.sessions ?? []), ...(t.workers ?? [])].some(id => id.replace(/^local_/, '') === MY_ID)
+/** 添え書きに足す「直すべき行」：このセッションの行だけ。無ければ空 */
+function fixText(b: Board, now: number): string {
+  const probs = problems(b, now)
+  const lines: string[] = []
+  for (const t of b.tasks) {
+    const why = probs.get(t.id)
+    if (why && isMineRow(t)) lines.push(`- ${t.id}「${t.title}」（${LABEL[t.status]}）：${why.join('／')}`)
+  }
+  return lines.length === 0 ? '' : ['', '## 一覧の見張り：直すべき行（このセッションの行。作業の前に直す）', ...lines.slice(0, 10)].join(NL)
+}
+
 function ownerOf(t: Task, b: Board): string {
   for (const id of t.sessions ?? []) { const n = b.names?.[id.replace(/^local_/, "")]; if (n) return n }
   return t.owner ?? 'そのほか'
@@ -327,7 +385,7 @@ async function load($: EngineInterface): Promise<void> {
     if (NEEDS_INIT || (await $.store.get('initDone')) !== true) await $.store.set('initDone', true)
     NEEDS_INIT = false
   } catch {
-    next = { ...EMPTY, error: '一覧のファイルを読めません：' + FILE }
+    next = { ...EMPTY, error: '一覧のファイルの読み込み不可：' + FILE }
     if (!NEEDS_INIT && (await $.store.get('initDone')) !== true) {
       // 最初の洗い出しは 1 つのセッションだけが受け持つ（先に手を挙げたセッション）
       let mineClaim = (await $.store.get('initClaim')) === MY_ID
@@ -335,7 +393,7 @@ async function load($: EngineInterface): Promise<void> {
         try { mineClaim = (await $.store.set('initClaim', MY_ID, { ifVersion: 0 })).isSet } catch {}
       }
       if (mineClaim) {
-        $.ui.toast('タスク管理：次に話しかけたとき、Claude が最初の作業の洗い出しをします')
+        $.ui.toast('タスク管理：次の送信時に Claude が作業を洗い出し')
         NEEDS_INIT = true
       }
     }
@@ -428,17 +486,22 @@ export const register: Register = (on, options) => {
   // システムプロンプトは既にある会話では作り直されないため、送るたびに付ける形にしている
   on('prompt.submit', async ($, e, next) => {
     if (e.command) return next(e)
-    const note = NEEDS_INIT ? firstRunText() : keepText()
+    const note = NEEDS_INIT ? firstRunText() : keepText() + fixText(await read($, board), await $.clock.now())
     return next({ ...e, context: [...(e.context ?? []), note] })
   })
 
   on('session.start', async ($, e, next) => {
-    try { await $.command.register({ name: 'task-panel-mod', description: 'タスクのパネルを開く' }) } catch {}
+    try { await $.command.register({ name: 'task-panel-mod', description: 'タスク管理パネルの表示' }) } catch {}
     try { MY_ID = await $.session.id() } catch {}
     await loadPrefs($)
     try { await load($) } catch {}
     await measure($)
-    $.clock.every(15_000, () => load($))
+    $.clock.every(15_000, async () => {
+      // （裏の作業の 期限は 共有の 記録に 置く：プラグインを 読み直しても 消えない）
+      if (bgUntil === 0 && MY_ID !== '') bgUntil = Number((await $.store.get('bg:' + MY_ID).catch(() => 0)) ?? 0) || 0
+      if (busy || (bgUntil > 0 && (await $.clock.now()) < bgUntil)) await touch($)
+      await load($)
+    })
     await ensureOpen($)
     return next(e)
   })
@@ -452,6 +515,21 @@ export const register: Register = (on, options) => {
   on('classic.UserPromptSubmit', async ($, e, next) => {
     void touch($)
     await saveName($, e.session_title)
+    return next(e)
+  })
+  // 動いている・待っている・止まっているの 切りかわり：動き出したら すぐ 印を 付ける
+  on('session.state', async ($, e, next) => {
+    busy = e.status === 'busy'
+    if (busy) void touch($)
+    return next(e)
+  })
+  // ターンの終わり：裏で動いている作業（テスト・係など）があれば、それが終わるまで「動いている」とみなす
+  on('classic.Stop', async ($, e, next) => {
+    const bg = (e.background_tasks ?? []).filter(t => /run|pend/i.test(t.status))
+    bgUntil = bg.length > 0 ? (await $.clock.now()) + BG_MAX_MS : 0
+    if (MY_ID !== '') { try { if (bgUntil > 0) await $.store.set('bg:' + MY_ID, bgUntil); else await $.store.delete('bg:' + MY_ID) } catch {} }
+    if (bgUntil === 0) bgUntil = -1
+    if (bg.length > 0) void touch($)
     return next(e)
   })
   on('classic.SessionStart', async ($, e, next) => {
@@ -477,7 +555,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'task-panel-mod' }, async $ => {
     await load($)
     await $.ui.open({ id: PANE, title: TITLE })
-    return { text: 'タスクのパネルを開きました。' }
+    return { text: 'タスク管理パネルを表示' }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -506,6 +584,7 @@ export const register: Register = (on, options) => {
     for (const t of shown) { const o = ownerOf(t, b); if (!owners.includes(o)) owners.push(o) }
     const sgroups = owners.map(o => ({ o, list: shown.filter(t => ownerOf(t, b) === o) }))
     const nowR = await $.clock.now()
+    const probs = problems(b, nowR)
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
@@ -531,7 +610,7 @@ export const register: Register = (on, options) => {
     // 状態ごとのまとまり：見出しは色つき、行は 1 行（左に色の線・題は白・理由は右に薄く）
     const list = (
       <Box flexDirection="column" gap={1}>
-        {shown.length === 0 && <Text dimColor size="footnote">今は作業がありません</Text>}
+        {shown.length === 0 && <Text dimColor size="footnote">作業なし</Text>}
         {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map((g, gi) => (
           <Box key={g.key} flexDirection="column">
             {g.s === undefined && <Text key={'sep-' + g.key} dimColor wrap="clip">{'─'.repeat(240)}</Text>}
@@ -551,7 +630,7 @@ export const register: Register = (on, options) => {
               {g.s === 'done' && !isHide && (
                 <Box key="seen-box">
                   <Button key="seen-btn" plain hover={{ underline: true }} onPress={() => markSeen($, g.list)}>
-                    <Text color="#4a90d9" size="caption">見た</Text>
+                    <Text color="#4a90d9" size="caption">既読</Text>
                   </Button>
                 </Box>
               )}
@@ -566,7 +645,7 @@ export const register: Register = (on, options) => {
                   {t.status === 'done' && !isHide && (
                     <Box key={'sseen-box-' + g.key}>
                       <Button key={'sseen-' + g.key} plain hover={{ underline: true }} onPress={() => markSeen($, g.list.filter(x => x.status === 'done'))}>
-                        <Text color="#4a90d9" size="caption">見た</Text>
+                        <Text color="#4a90d9" size="caption">既読</Text>
                       </Button>
                     </Box>
                   )}
@@ -577,10 +656,17 @@ export const register: Register = (on, options) => {
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
                       <Text color={COLOR[t.status]}>▎</Text>
+                      {probs.has(t.id) && <Text color="#e5a04b" weight="bold">！</Text>}
                       <Text dimColor={t.status === 'done' || (!isLive(t, b, nowR) && isStale(t, b, nowR))} color={isLive(t, b, nowR) ? COLOR.doing : undefined} weight={isLive(t, b, nowR) ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
                 </Box>
+                {probs.has(t.id) && (
+                  // ！の行にマウスを乗せると、直すべき理由が下に重なって出る
+                  <Box position="absolute" top={1} left={2} right={0} display="none" hover={{ display: 'flex' }} backgroundColor="#2b2b2b" borderStyle="round" borderColor="#e5a04b" paddingX={1}>
+                    <Text size="footnote">{(probs.get(t.id) ?? []).join(NL)}</Text>
+                  </Box>
+                )}
                 {(isPri || isPct) && <Text dimColor>│ </Text>}
                 {isPri && (
                   <Box width={3} flexShrink={0}>
@@ -643,11 +729,11 @@ export const register: Register = (on, options) => {
           <Box key="u-ctx" width="100%">
             {Svg ? (
               <Box flexDirection="column">
-                <Text size="caption"><Text weight="semibold">文脈 </Text><Text>{`${u.ctx}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`}</Text></Text>
-                <Svg source={meterSvg(u.ctx, NaN, null, svgW)} width={svgW} height={12} alt={`文脈 ${u.ctx}%`} />
+                <Text size="caption"><Text weight="semibold">コンテキスト </Text><Text>{`${u.ctx}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`}</Text></Text>
+                <Svg source={meterSvg(u.ctx, NaN, null, svgW)} width={svgW} height={12} alt={`コンテキスト ${u.ctx}%`} />
               </Box>
             ) : (
-              <Progress label="文脈" value={u.ctx} max={100} valueText={`${u.ctx}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`} color="#4a90d9" />
+              <Progress label="コンテキスト" value={u.ctx} max={100} valueText={`${u.ctx}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`} color="#4a90d9" />
             )}
           </Box>
         )}
@@ -660,24 +746,24 @@ export const register: Register = (on, options) => {
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
           <Text weight="semibold" size="body">タスク</Text>
           <Box flexDirection="row" gap={1}>
-            <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? 'ボタン表示 ▴' : 'ボタン表示 ▾'}</Text></Button>
+            <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? '表示設定 ▴' : '表示設定 ▾'}</Text></Button>
           </Box>
         </Box>
         {isOpts && (
           <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
               <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
               <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
-              <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>理由</Text></Button>
-              <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了自動削除</Text></Button>
-              <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション順</Text></Button>
-              <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッション</Text></Button>
+              <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>メモ</Text></Button>
+              <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了の自動非表示</Text></Button>
+              <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション別</Text></Button>
+              <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッションのみ</Text></Button>
               <Button key="band-btn" variant="secondary" onPress={() => togglePref($, 'band')}><Text color={isBand ? ON_COLOR : undefined} dimColor={!isBand} weight={isBand ? 'semibold' : undefined}>入力欄の上</Text></Button>
           </Box>
         )}
         {pills}
         {b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>}
         {list}
-        <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分で消える` : '完了は「見た」を押すまで残す'}</Text>
+        <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分後に非表示` : '完了は既読まで表示'}</Text>
       </Box>
     )
   })
