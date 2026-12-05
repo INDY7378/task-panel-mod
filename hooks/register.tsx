@@ -50,13 +50,34 @@ function left(ms: number): string {
 async function measure($: EngineInterface): Promise<void> {
   try {
     const u = await $.session.usage()
-    await update($, usage, () => ({
+    await update($, usage, v => ({
       limits: u.rateLimits.map(r => ({ kind: r.kind, pct: r.percentUsed, resetsAt: r.resetsAt })),
       ctx: u.context.percent ?? 0,
       ctxTokens: u.context.tokens ?? 0,
       ctxWindow: u.context.window,
+      ctxLimit: v.ctxLimit,
     }))
   } catch {}
+  await measureLimit($)
+}
+
+// コンテキストの上限：モデルの窓（context.window）ではなく、/context と同じ自動要約の窓（rawMaxTokens）を使う。
+// 設定の autoCompactWindow（モデルごとの modelSettings も）で窓を狭めていると、モデルの窓で割った % はずれるため。
+// summary の内訳は手元の見積もりだけで、API を呼ばない
+async function measureLimit($: EngineInterface): Promise<void> {
+  try {
+    const u = await $.session.usage({ breakdown: 'summary' })
+    const lim = u.context.breakdown?.rawMaxTokens
+    if (typeof lim === 'number' && Number.isFinite(lim) && lim > 0) await update($, usage, v => (v.ctxLimit === lim ? v : { ...v, ctxLimit: lim }))
+  } catch {}
+}
+
+/** 表示するコンテキストの窓と %：上限が分かればそれで割る（モデルの窓より大きくはしない） */
+export function ctxView(u: Usage): { win: number; pct: number } {
+  const lim = u.ctxLimit && u.ctxLimit > 0 ? (u.ctxWindow > 0 ? Math.min(u.ctxLimit, u.ctxWindow) : u.ctxLimit) : 0
+  const win = lim > 0 ? lim : u.ctxWindow
+  const pct = lim > 0 && u.ctxTokens > 0 ? Math.round((u.ctxTokens / lim) * 100) : u.ctx
+  return { win, pct }
 }
 
 // 優先度：高＝赤・中＝白・低＝青（ふだんは中）
@@ -481,17 +502,20 @@ export const register: Register = (on, options) => {
   })
 
   on('session.measure', async ($, e, next) => {
-    await update($, usage, () => ({
+    await update($, usage, v => ({
       limits: e.rateLimits.map(r => ({ kind: r.kind, pct: r.percentUsed, resetsAt: r.resetsAt })),
       ctx: e.context.percent ?? 0,
       ctxTokens: e.context.tokens ?? 0,
       ctxWindow: e.context.window,
+      ctxLimit: v.ctxLimit,
     }))
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     await ensureOpen($)
+    // モデルや設定を変えたときに上限を取り直す（待たずに先へ流す）
+    void measureLimit($)
     return next(e)
   })
 
@@ -640,6 +664,7 @@ export const register: Register = (on, options) => {
     const isBand = await read($, band)
     const isOpts = await read($, showOpts)
     const u = await read($, usage)
+    const cv = ctxView(u)
     const now = await $.clock.now()
     const usageBox = (
       <Box flexDirection="column" gap={1}>
@@ -669,15 +694,15 @@ export const register: Register = (on, options) => {
             </Box>
           )
         })}
-        {u.ctxWindow > 0 && (
+        {cv.win > 0 && (
           <Box key="u-ctx" width="100%">
             {Svg ? (
               <Box flexDirection="column">
-                <Text size="caption"><Text weight="semibold">コンテキスト </Text><Text>{`${u.ctx}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`}</Text></Text>
-                <Svg source={meterSvg(u.ctx, NaN, null, svgW)} width={svgW} height={12} alt={`コンテキスト ${u.ctx}%`} />
+                <Text size="caption"><Text weight="semibold">コンテキスト </Text><Text>{`${cv.pct}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(cv.win / 1000)}k`}</Text></Text>
+                <Svg source={meterSvg(cv.pct, NaN, null, svgW)} width={svgW} height={12} alt={`コンテキスト ${cv.pct}%`} />
               </Box>
             ) : (
-              <Progress label="コンテキスト" value={u.ctx} max={100} valueText={`${u.ctx}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`} color="#4a90d9" />
+              <Progress label="コンテキスト" value={Math.min(100, cv.pct)} max={100} valueText={`${cv.pct}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(cv.win / 1000)}k`} color="#4a90d9" />
             )}
           </Box>
         )}

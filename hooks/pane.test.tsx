@@ -37,6 +37,12 @@ async function start($: Parameters<Parameters<typeof test>[1]>[0], on: Parameter
   on('store.delete', (_, e) => { kv.delete(e.key); return { value: undefined } })
   on('session.id', () => ({ value: 'local_test' }))
   on('ui.status', () => ({ value: undefined }))
+  // モデルの窓は 100 万、設定の autoCompactWindow で 40 万に狭めた形
+  on('session.usage', (_, e) => ({ value: {
+    startedAt: 0,
+    rateLimits: [],
+    context: { tokens: 200_000, window: 1_000_000, percent: 20, ...(e?.breakdown ? { breakdown: { rawMaxTokens: 400_000 } } : {}) },
+  } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 }
@@ -87,5 +93,14 @@ test('使用量と件数を表示設定で切り替え、横長で使用量を�
   await ui.press({ key: 'count-btn' })
   expect(await ui.find({ key: 'w-usage' })).toBeTruthy()
   expect(await ui.find({ key: 'pn-doing' })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('コンテキストは自動要約の窓（autoCompactWindow）で割る', async ($, on) => {
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const t = await ui.find({ type: 'Text', text: /200k \/ 400k/ })
+  expect(t?.text).toContain('50%')
+  expect(await ui.find({ type: 'Text', text: /1000k/ })).toBeUndefined()
   await ui.unmount()
 })
