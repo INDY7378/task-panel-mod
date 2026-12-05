@@ -417,7 +417,7 @@ async function quoteAll($: EngineInterface, s: TaskStatus, list: Task[]): Promis
 }
 
 // ── 置き場に合わせた並べ方 ──
-// 下のペインや入力欄の上のように横長のときは、左に使用量・右に作業の一覧を置き、一覧は何列かに分ける
+// 下のペインや入力欄の上のように横長のときは、左に作業の一覧・右に使用量を置き、一覧は何列かに分ける
 const WIDE_MIN_COLS = 100 // これ以上の幅で
 const WIDE_RATIO = 3 // 幅が高さのこの倍以上なら横長
 const USAGE_COLS = 40 // 横長のときの使用量の列の幅
@@ -694,13 +694,9 @@ export const register: Register = (on, options) => {
     const foot = <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分で消える` : '完了は「見た」を押すまで残す'}</Text>
     const errLine = b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>
     if (lay.wide) {
-      // 横長：左に使用量、右に見出し・件数・ボタンを 1 行にまとめ、その下に一覧を何列かで並べる
+      // 横長：左に見出し・件数・ボタンを 1 行にまとめ、その下に一覧を何列かで並べる。右に使用量
       return (
         <Box flexDirection="row" gap={COL_GAP}>
-          <Box key="w-usage" flexDirection="column" gap={1} width={lay.usageCols} flexShrink={0}>
-            <Text weight="semibold" size="body">使用量</Text>
-            {usageBox}
-          </Box>
           <Box key="w-tasks" flexDirection="column" gap={1} flexGrow={1} flexShrink={1}>
             <Box flexDirection="row" gap={2} alignItems="center" flexWrap="wrap">
               <Text weight="semibold" size="body">タスク</Text>
@@ -712,6 +708,10 @@ export const register: Register = (on, options) => {
             {errLine}
             {list}
             {foot}
+          </Box>
+          <Box key="w-usage" flexDirection="column" gap={1} width={lay.usageCols} flexShrink={0}>
+            <Text weight="semibold" size="body">使用量</Text>
+            {usageBox}
           </Box>
         </Box>
       )

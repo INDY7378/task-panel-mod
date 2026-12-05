@@ -41,12 +41,14 @@ async function start($: Parameters<Parameters<typeof test>[1]>[0], on: Parameter
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 }
 
-test('横長の置き場では、使用量を左に置き、一覧を何列かに分ける', async ($, on) => {
+test('横長の置き場では、一覧を左・使用量を右に置き、一覧を何列かに分ける', async ($, on) => {
   await start($, on)
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 200, scroll: { offset: 0, bodyRows: 16 } } })
     expect(await ui.find({ key: 'w-usage' })).toBeTruthy()
     expect(await ui.find({ key: 'w-tasks' })).toBeTruthy()
+    const order = (await ui.findAll({ type: 'Box' })).map(x => x.key).filter(k => k === 'w-tasks' || k === 'w-usage')
+    expect(order).toEqual(['w-tasks', 'w-usage'])
     const groups = await Promise.all(['o:アプリ作り', 'o:文書', 'o:試験'].map(k => ui.find({ key: k })))
     for (const g of groups) {
       expect(g).toBeTruthy()
