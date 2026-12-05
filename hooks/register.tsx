@@ -114,9 +114,10 @@ async function lead($: EngineInterface): Promise<string> {
 // いつもの頼み：このセッションでの作業を、一覧のファイルに書いて管理する
 function keepText(): string {
   return [
-    '# タスク管理（task-panel-mod の mod）',
+    '# タスク管理（task-panel-mod）',
     `利用者は作業の一覧（${FILE}。相対の場所なら作業フォルダから）をパネルで見ている。このセッションで利用者に頼まれた作業は、1 回で終わる確認や調べ物（例：PR を見て）も含めて、必ずこの一覧に書いて管理する（あいさつや雑談だけは書かない）。1 回で終わった作業は、done と doneAt を付けて 1 行書けばよい。`,
-    `- 始めるとき：行を足す（id は短く重ならない物、status は doing、owner はこのセッションの名前、session は "${MY_ID}"、pct・priority・title・note も書く）。`,
+    `- 手を付ける前に、まず行を足してから作業を始める（1 回で終わる作業も、先に doing で書いてから。終わってから書くのは不可）。id は短く重ならない物、status は doing、owner はこのセッションの名前、session は "${MY_ID}"、pct・title・note も書く。`,
+    '- priority は、利用者が「急ぎ」「最優先」と言えば high、「あとでいい」と言えば low、それ以外は必ず mid（自分の判断で high・low にしない）。',
     '- 進んだとき・止まったとき：pct と note を直す。利用者の確認・答え待ちなら check、あえて止めるなら hold。終わったら done にし、doneAt に今の時刻（ISO）。',
     '- 書くときは毎回ファイルを読み直し、自分の行だけを変える（ほかのセッションの行は消さない・変えない）。',
     '- ほかのセッションから頼まれて動いているときは、頼んだ側が書くので、自分では行を足さない。',
