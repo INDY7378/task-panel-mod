@@ -24,6 +24,8 @@ const folded = atom({ plugin: 'task-panel-mod', key: 'folded' } as const, [] as 
 const autoHide = atom({ plugin: 'task-panel-mod', key: 'autoHide' } as const, false, { shape: 'hide-1' })
 const showPri = atom({ plugin: 'task-panel-mod', key: 'showPri' } as const, true, { shape: 'pri-1' })
 const showPct = atom({ plugin: 'task-panel-mod', key: 'showPct' } as const, true, { shape: 'pct-1' })
+const showCount = atom({ plugin: 'task-panel-mod', key: 'showCount' } as const, true, { shape: 'count-1' })
+const showUsage = atom({ plugin: 'task-panel-mod', key: 'showUsage' } as const, true, { shape: 'usage-show-1' })
 const band = atom({ plugin: 'task-panel-mod', key: 'band' } as const, false, { shape: 'band-1' })
 const bandPick = atom({ plugin: 'task-panel-mod', key: 'bandPick' } as const, '' as TaskStatus | '', { shape: 'pick-1' })
 
@@ -142,8 +144,8 @@ function firstRunText(): string {
 }
 
 // ボタンの入り切りは $.store に残し、次に開くセッションもその設定で始める（初めの値は最初の 1 回だけ）
-type PrefKey = 'showPri' | 'showPct' | 'note' | 'band' | 'mine' | 'bySession' | 'autoHide' | 'showOpts'
-const PREF_KEYS: PrefKey[] = ['showPri', 'showPct', 'note', 'band', 'mine', 'bySession', 'autoHide', 'showOpts']
+type PrefKey = 'showPri' | 'showPct' | 'note' | 'band' | 'mine' | 'bySession' | 'autoHide' | 'showOpts' | 'showCount' | 'showUsage'
+const PREF_KEYS: PrefKey[] = ['showPri', 'showPct', 'note', 'band', 'mine', 'bySession', 'autoHide', 'showOpts', 'showCount', 'showUsage']
 
 // 検査が読めるよう、atom ごとに書き分ける（f が undefined なら今の値を返すだけ）
 async function setPref($: EngineInterface, k: PrefKey, f?: (x: boolean) => boolean): Promise<boolean> {
@@ -157,6 +159,8 @@ async function setPref($: EngineInterface, k: PrefKey, f?: (x: boolean) => boole
     case 'bySession': return update($, bySession, g)
     case 'autoHide': return update($, autoHide, g)
     case 'showOpts': return update($, showOpts, g)
+    case 'showCount': return update($, showCount, g)
+    case 'showUsage': return update($, showUsage, g)
   }
 }
 
@@ -424,10 +428,10 @@ const USAGE_COLS = 40 // 横長のときの使用量の列の幅
 const GROUP_MIN_COLS = 48 // 一覧の 1 列の最小の幅
 const COL_GAP = 2
 export type Layout = { wide: boolean; usageCols: number; listCols: number; nCol: number; colW: number }
-export function layoutOf(cols: number, rows: number, groups: number): Layout {
+export function layoutOf(cols: number, rows: number, groups: number, withUsage = true): Layout {
   const wide = cols >= WIDE_MIN_COLS && rows > 0 && cols >= rows * WIDE_RATIO
   if (!wide) return { wide, usageCols: cols, listCols: cols, nCol: 1, colW: cols }
-  const listCols = Math.max(GROUP_MIN_COLS, cols - USAGE_COLS - COL_GAP)
+  const listCols = withUsage ? Math.max(GROUP_MIN_COLS, cols - USAGE_COLS - COL_GAP) : cols
   const nCol = Math.max(1, Math.min(Math.max(1, groups), Math.floor((listCols + COL_GAP) / (GROUP_MIN_COLS + COL_GAP))))
   const colW = Math.floor((listCols - (nCol - 1) * COL_GAP) / nCol)
   return { wide, usageCols: USAGE_COLS, listCols, nCol, colW }
@@ -510,6 +514,8 @@ export const register: Register = (on, options) => {
     const isHide = await read($, autoHide)
     const isMine = await read($, mine)
     const isPct = await read($, showPct)
+    const isCount = await read($, showCount)
+    const isUsage = await read($, showUsage)
     const cols = showNote || isPri || isPct
     const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
     // 題の列の幅：今出ている題のうち、いちばん長い物に合わせる（全角は 2 マス）
@@ -525,7 +531,7 @@ export const register: Register = (on, options) => {
     for (const t of shown) { const o = ownerOf(t, b); if (!owners.includes(o)) owners.push(o) }
     const sgroups = owners.map(o => ({ o, list: shown.filter(t => ownerOf(t, b) === o) }))
     const nowR = await $.clock.now()
-    const lay = layoutOf(bodyCols, bodyRows, isBySes ? sgroups.length : groups.length)
+    const lay = layoutOf(bodyCols, bodyRows, isBySes ? sgroups.length : groups.length, isUsage)
     const svgW = Math.round(Math.max(200, Math.min(720, lay.usageCols * 7)))
     // 1 行の題の幅：右の列（優先度・進捗率・メモ）の分を残して、列の幅に収める
     const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : 0)
@@ -682,6 +688,8 @@ export const register: Register = (on, options) => {
     )
     const optsRow = isOpts && (
       <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
+        <Button key="usage-btn" variant="secondary" onPress={() => togglePref($, 'showUsage')}><Text color={isUsage ? ON_COLOR : undefined} dimColor={!isUsage} weight={isUsage ? 'semibold' : undefined}>使用量</Text></Button>
+        <Button key="count-btn" variant="secondary" onPress={() => togglePref($, 'showCount')}><Text color={isCount ? ON_COLOR : undefined} dimColor={!isCount} weight={isCount ? 'semibold' : undefined}>件数</Text></Button>
         <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
         <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
         <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>メモ</Text></Button>
@@ -700,7 +708,7 @@ export const register: Register = (on, options) => {
           <Box key="w-tasks" flexDirection="column" gap={1} flexGrow={1} flexShrink={1}>
             <Box flexDirection="row" gap={2} alignItems="center" flexWrap="wrap">
               <Text weight="semibold" size="body">タスク</Text>
-              {pills}
+              {isCount && pills}
               <Box key="w-spacer" flexGrow={1} />
               {optBtn}
             </Box>
@@ -709,17 +717,19 @@ export const register: Register = (on, options) => {
             {list}
             {foot}
           </Box>
-          <Box key="w-usage" flexDirection="column" gap={1} width={lay.usageCols} flexShrink={0}>
-            <Text weight="semibold" size="body">使用量</Text>
-            {usageBox}
-          </Box>
+          {isUsage && (
+            <Box key="w-usage" flexDirection="column" gap={1} width={lay.usageCols} flexShrink={0}>
+              <Text weight="semibold" size="body">使用量</Text>
+              {usageBox}
+            </Box>
+          )}
         </Box>
       )
     }
     return (
       <Box flexDirection="column" gap={1}>
-        <Text weight="semibold" size="body">使用量</Text>
-        {usageBox}
+        {isUsage && <Text weight="semibold" size="body">使用量</Text>}
+        {isUsage && usageBox}
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
           <Text weight="semibold" size="body">タスク</Text>
           <Box flexDirection="row" gap={1}>
@@ -727,7 +737,7 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
         {optsRow}
-        {pills}
+        {isCount && pills}
         {errLine}
         {list}
         {foot}

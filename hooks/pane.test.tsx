@@ -71,3 +71,21 @@ test('縦長・幅の狭い置き場では、今までどおり縦に並べる',
     await ui.unmount()
   }
 })
+
+test('使用量と件数を表示設定で切り替え、横長で使用量を切ると一覧が全部の幅を使う', async ($, on) => {
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 200, scroll: { offset: 0, bodyRows: 16 } } })
+  expect(await ui.find({ key: 'pn-doing' })).toBeTruthy()
+  await ui.press({ key: 'opt-btn' })
+  await ui.press({ key: 'usage-btn' })
+  await ui.press({ key: 'count-btn' })
+  expect(await ui.find({ key: 'w-usage' })).toBeUndefined()
+  expect(await ui.find({ key: 'pn-doing' })).toBeUndefined()
+  // 200 を 3 列に分ける（間 2 が 2 つ）
+  expect((await ui.find({ key: 'o:アプリ作り' }))?.props.width).toBe(65)
+  await ui.press({ key: 'usage-btn' })
+  await ui.press({ key: 'count-btn' })
+  expect(await ui.find({ key: 'w-usage' })).toBeTruthy()
+  expect(await ui.find({ key: 'pn-doing' })).toBeTruthy()
+  await ui.unmount()
+})

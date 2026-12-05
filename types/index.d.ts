@@ -7,6 +7,6 @@ export type Usage = { limits: { kind: string; pct: number; resetsAt?: string }[]
 
 declare module 'claude-code' {
   interface PluginState {
-    'task-panel-mod': { board: Shaped<Board>; open: Shaped<boolean>; band: Shaped<boolean>; bandPick: Shaped<TaskStatus | ''>; usage: Shaped<Usage>; bandOpen: Shaped<boolean>; showPri: Shaped<boolean>; showPct: Shaped<boolean>; autoHide: Shaped<boolean>; seen: Shaped<string[]>; mine: Shaped<boolean>; bySession: Shaped<boolean>; showOpts: Shaped<boolean>; folded: Shaped<string[]> }
+    'task-panel-mod': { board: Shaped<Board>; open: Shaped<boolean>; band: Shaped<boolean>; bandPick: Shaped<TaskStatus | ''>; usage: Shaped<Usage>; bandOpen: Shaped<boolean>; showPri: Shaped<boolean>; showPct: Shaped<boolean>; showCount: Shaped<boolean>; showUsage: Shaped<boolean>; autoHide: Shaped<boolean>; seen: Shaped<string[]>; mine: Shaped<boolean>; bySession: Shaped<boolean>; showOpts: Shaped<boolean>; folded: Shaped<string[]> }
   }
 }
