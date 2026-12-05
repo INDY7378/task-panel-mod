@@ -7,7 +7,7 @@
     "file": {
       "type": "string",
       "title": "一覧のファイル",
-      "description": "読みこむタスクの JSON ファイルのフルパス",
+      "description": "タスクの JSON のフルパス（空なら作業フォルダの .claude/tasks.json）",
       "default": ""
     }
   },

@@ -185,7 +185,7 @@ async function toggleFold($: EngineInterface, o: string): Promise<void> {
 }
 
 async function toggleHide($: EngineInterface): Promise<void> {
-  // 自動削除で消えた完了は「見た」とみなす：切る前に、もう消えている完了へ見た印を付ける（切っても出てこない）
+  // 自動非表示で消えた完了は既読とみなす：切る前に、もう消えている完了へ見た印を付ける（切っても出てこない）
   if (await read($, autoHide)) {
     const b = await read($, board)
     const now = await $.clock.now()
@@ -199,7 +199,7 @@ async function toggleHide($: EngineInterface): Promise<void> {
 
 const seenKey = (t: Task) => `${t.id}|${t.doneAt ?? ''}`
 
-// 「見た」を押すと、今出ている完了を見た印にする（次からは出ない）。印は $.store に残し、窓を開き直しても消えない
+// 「既読」を押すと、今出ている完了を既読の印にする（次からは出ない）。印は $.store に残し、窓を開き直しても消えない
 async function markSeen($: EngineInterface, list: Task[]): Promise<void> {
   const keys = list.map(seenKey)
   const next = await update($, seen, v => [...new Set([...v, ...keys])].slice(-500))
@@ -327,7 +327,7 @@ async function load($: EngineInterface): Promise<void> {
     if (NEEDS_INIT || (await $.store.get('initDone')) !== true) await $.store.set('initDone', true)
     NEEDS_INIT = false
   } catch {
-    next = { ...EMPTY, error: '一覧のファイルを読めません：' + FILE }
+    next = { ...EMPTY, error: '一覧のファイルの読み込み不可：' + FILE }
     if (!NEEDS_INIT && (await $.store.get('initDone')) !== true) {
       // 最初の洗い出しは 1 つのセッションだけが受け持つ（先に手を挙げたセッション）
       let mineClaim = (await $.store.get('initClaim')) === MY_ID
@@ -335,7 +335,7 @@ async function load($: EngineInterface): Promise<void> {
         try { mineClaim = (await $.store.set('initClaim', MY_ID, { ifVersion: 0 })).isSet } catch {}
       }
       if (mineClaim) {
-        $.ui.toast('タスク管理：次に話しかけたとき、Claude が最初の作業の洗い出しをします')
+        $.ui.toast('タスク管理：次の送信時に Claude が作業を洗い出し')
         NEEDS_INIT = true
       }
     }
@@ -450,7 +450,7 @@ export const register: Register = (on, options) => {
   })
 
   on('session.start', async ($, e, next) => {
-    try { await $.command.register({ name: 'task-panel-mod', description: 'タスクのパネルを開く' }) } catch {}
+    try { await $.command.register({ name: 'task-panel-mod', description: 'タスク管理パネルの表示' }) } catch {}
     try { MY_ID = await $.session.id() } catch {}
     await loadPrefs($)
     try { await load($) } catch {}
@@ -494,7 +494,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'task-panel-mod' }, async $ => {
     await load($)
     await $.ui.open({ id: PANE, title: TITLE })
-    return { text: 'タスクのパネルを開きました。' }
+    return { text: 'タスク管理パネルを表示' }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -518,7 +518,7 @@ export const register: Register = (on, options) => {
     const groups = (['doing', 'check', 'hold', 'todo', 'done'] as TaskStatus[])
       .map(s => ({ s, list: shown.filter(t => t.status === s) }))
       .filter(g => g.list.length > 0)
-    // セッション順：上の段のセッションの名前ごとにまとめる（名前の無い作業は「そのほか」）
+    // セッション別：上の段のセッションの名前ごとにまとめる（名前の無い作業は「そのほか」）
     const isBySes = await read($, bySession)
     const foldList = await read($, folded)
     const owners: string[] = []
@@ -527,7 +527,7 @@ export const register: Register = (on, options) => {
     const nowR = await $.clock.now()
     const lay = layoutOf(bodyCols, bodyRows, isBySes ? sgroups.length : groups.length)
     const svgW = Math.round(Math.max(200, Math.min(720, lay.usageCols * 7)))
-    // 1 行の題の幅：右の列（優先度・進捗率・理由）の分を残して、列の幅に収める
+    // 1 行の題の幅：右の列（優先度・進捗率・メモ）の分を残して、列の幅に収める
     const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : 0)
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
@@ -552,10 +552,10 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    // 状態ごとのまとまり：見出しは色つき、行は 1 行（左に色の線・題は白・理由は右に薄く）
+    // 状態ごとのまとまり：見出しは色つき、行は 1 行（左に色の線・題は白・メモは右に薄く）
     const list = (
       <Box flexDirection={lay.wide ? 'row' : 'column'} flexWrap={lay.wide ? 'wrap' : undefined} columnGap={lay.wide ? COL_GAP : undefined} rowGap={1}>
-        {shown.length === 0 && <Text dimColor size="footnote">今は作業がありません</Text>}
+        {shown.length === 0 && <Text dimColor size="footnote">作業なし</Text>}
         {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map((g, gi) => (
           <Box key={g.key} flexDirection="column" width={lay.wide ? lay.colW : undefined} flexShrink={0}>
             {g.s === undefined && <Text key={'sep-' + g.key} dimColor>{'─'.repeat(Math.max(1, lay.colW))}</Text>}
@@ -575,7 +575,7 @@ export const register: Register = (on, options) => {
               {g.s === 'done' && !isHide && (
                 <Box key="seen-box">
                   <Button key="seen-btn" plain hover={{ underline: true }} onPress={() => markSeen($, g.list)}>
-                    <Text color="#4a90d9" size="caption">見た</Text>
+                    <Text color="#4a90d9" size="caption">既読</Text>
                   </Button>
                 </Box>
               )}
@@ -590,7 +590,7 @@ export const register: Register = (on, options) => {
                   {t.status === 'done' && !isHide && (
                     <Box key={'sseen-box-' + g.key}>
                       <Button key={'sseen-' + g.key} plain hover={{ underline: true }} onPress={() => markSeen($, g.list.filter(x => x.status === 'done'))}>
-                        <Text color="#4a90d9" size="caption">見た</Text>
+                        <Text color="#4a90d9" size="caption">既読</Text>
                       </Button>
                     </Box>
                   )}
@@ -667,31 +667,31 @@ export const register: Register = (on, options) => {
           <Box key="u-ctx" width="100%">
             {Svg ? (
               <Box flexDirection="column">
-                <Text size="caption"><Text weight="semibold">文脈 </Text><Text>{`${u.ctx}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`}</Text></Text>
-                <Svg source={meterSvg(u.ctx, NaN, null, svgW)} width={svgW} height={12} alt={`文脈 ${u.ctx}%`} />
+                <Text size="caption"><Text weight="semibold">コンテキスト </Text><Text>{`${u.ctx}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`}</Text></Text>
+                <Svg source={meterSvg(u.ctx, NaN, null, svgW)} width={svgW} height={12} alt={`コンテキスト ${u.ctx}%`} />
               </Box>
             ) : (
-              <Progress label="文脈" value={u.ctx} max={100} valueText={`${u.ctx}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`} color="#4a90d9" />
+              <Progress label="コンテキスト" value={u.ctx} max={100} valueText={`${u.ctx}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`} color="#4a90d9" />
             )}
           </Box>
         )}
       </Box>
     )
     const optBtn = (
-      <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? 'ボタン表示 ▴' : 'ボタン表示 ▾'}</Text></Button>
+      <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? '表示設定 ▴' : '表示設定 ▾'}</Text></Button>
     )
     const optsRow = isOpts && (
       <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
         <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
         <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
-        <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>理由</Text></Button>
-        <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了自動削除</Text></Button>
-        <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション順</Text></Button>
-        <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッション</Text></Button>
+        <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>メモ</Text></Button>
+        <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了の自動非表示</Text></Button>
+        <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション別</Text></Button>
+        <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッションのみ</Text></Button>
         <Button key="band-btn" variant="secondary" onPress={() => togglePref($, 'band')}><Text color={isBand ? ON_COLOR : undefined} dimColor={!isBand} weight={isBand ? 'semibold' : undefined}>入力欄の上</Text></Button>
       </Box>
     )
-    const foot = <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分で消える` : '完了は「見た」を押すまで残す'}</Text>
+    const foot = <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分後に非表示` : '完了は既読まで表示'}</Text>
     const errLine = b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>
     if (lay.wide) {
       // 横長：左に見出し・件数・ボタンを 1 行にまとめ、その下に一覧を何列かで並べる。右に使用量
