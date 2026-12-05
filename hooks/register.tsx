@@ -403,7 +403,7 @@ export const register: Register = (on, options) => {
         {shown.length === 0 && <Text dimColor size="footnote">今は作業がありません</Text>}
         {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map((g, gi) => (
           <Box key={g.key} flexDirection="column">
-            {g.s === undefined && <Text key={'sep-' + g.key} dimColor wrap="truncate-end">{'─'.repeat(240)}</Text>}
+            {g.s === undefined && <Text key={'sep-' + g.key} dimColor wrap="clip">{'─'.repeat(240)}</Text>}
             {g.s === undefined ? (
             <Box flexDirection="row" gap={1} marginBottom={0}>
               <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>
