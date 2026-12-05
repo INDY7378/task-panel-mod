@@ -439,9 +439,8 @@ export const register: Register = (on, options) => {
               )}
             </Box>
             )}
-            {g.list.map((t, i) => (
-              <Box key={t.id} flexDirection="column">
-              {g.s === undefined && (i === 0 || g.list[i - 1]?.status !== t.status) && (
+            {g.list.flatMap((t, i) => [
+              (g.s === undefined && (i === 0 || g.list[i - 1]?.status !== t.status)) ? (
                 <Box key={'sh-' + t.id} flexDirection="row" gap={1}>
                   <Button key={'sq-' + t.id} plain hover={{ underline: true }} onPress={() => quoteAll($, t.status, g.list.filter(x => x.status === t.status))}>
                     <Text color={COLOR[t.status]} size="caption">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
@@ -454,8 +453,8 @@ export const register: Register = (on, options) => {
                     </Box>
                   )}
                 </Box>
-              )}
-              <Box flexDirection="row" gap={0}>
+              ) : null,
+              <Box key={t.id} flexDirection="row" gap={0}>
                 <Box width={cols ? titleW + 5 : undefined} flexGrow={cols ? 0 : 1} flexShrink={0}>
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
@@ -483,9 +482,8 @@ export const register: Register = (on, options) => {
                     <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
                   </Box>
                 )}
-              </Box>
-              </Box>
-            ))}
+              </Box>,
+            ])}
           </Box>
         ))}
       </Box>
