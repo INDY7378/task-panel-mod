@@ -1,5 +1,13 @@
 {
   "name": "task-panel-mod",
-  "owner": { "name": "task-panel-mod" },
-  "plugins": [{ "name": "task-panel-mod", "source": "./" }]
+  "owner": {
+    "name": "kei042"
+  },
+  "plugins": [
+    {
+      "name": "task-panel-mod",
+      "source": "./"
+    }
+  ],
+  "description": "task-panel-mod（Claude Code のタスク管理のパネル）"
 }

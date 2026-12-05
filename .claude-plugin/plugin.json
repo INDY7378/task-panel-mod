@@ -1,7 +1,7 @@
 {
   "name": "task-panel-mod",
-  "version": "0.3.4",
-  "description": "作業の一覧（タスク）と使用量を、右の欄のパネルと入力欄の上の 1 行に色つきで出す",
+  "version": "1.0.0",
+  "description": "Claude Code に「タスク管理」のパネルを足す。作業を状態・優先度・進捗率・セッションごとに色分けし、使用量の帯も出す。どのセッションの Claude も作業を自動で一覧に書く",
   "types": "./types/index.d.ts",
   "userConfig": {
     "file": {
