@@ -416,6 +416,23 @@ async function quoteAll($: EngineInterface, s: TaskStatus, list: Task[]): Promis
   } catch {}
 }
 
+// ── 置き場に合わせた並べ方 ──
+// 下のペインや入力欄の上のように横長のときは、左に使用量・右に作業の一覧を置き、一覧は何列かに分ける
+const WIDE_MIN_COLS = 100 // これ以上の幅で
+const WIDE_RATIO = 3 // 幅が高さのこの倍以上なら横長
+const USAGE_COLS = 40 // 横長のときの使用量の列の幅
+const GROUP_MIN_COLS = 48 // 一覧の 1 列の最小の幅
+const COL_GAP = 2
+export type Layout = { wide: boolean; usageCols: number; listCols: number; nCol: number; colW: number }
+export function layoutOf(cols: number, rows: number, groups: number): Layout {
+  const wide = cols >= WIDE_MIN_COLS && rows > 0 && cols >= rows * WIDE_RATIO
+  if (!wide) return { wide, usageCols: cols, listCols: cols, nCol: 1, colW: cols }
+  const listCols = Math.max(GROUP_MIN_COLS, cols - USAGE_COLS - COL_GAP)
+  const nCol = Math.max(1, Math.min(Math.max(1, groups), Math.floor((listCols + COL_GAP) / (GROUP_MIN_COLS + COL_GAP))))
+  const colW = Math.floor((listCols - (nCol - 1) * COL_GAP) / nCol)
+  return { wide, usageCols: USAGE_COLS, listCols, nCol, colW }
+}
+
 /** 見込み：今のペースのままリセットまで使ったときの % （usage-pace と同じ考え方：使用 ÷ 経過） */
 function projection(pct: number, passed: number): number | null {
   return Number.isFinite(passed) && passed >= 0.1 ? Math.round((pct / passed) * 100) : null
@@ -484,7 +501,9 @@ export const register: Register = (on, options) => {
     const table = $.ui.resolve(e)
     const { Box, Text, Button, Progress } = table
     const Svg = 'Svg' in table ? table.Svg : undefined
-    const svgW = Math.round(Math.max(200, Math.min(720, ((e.props as { bodyColumns?: number }).bodyColumns ?? 40) * 7)))
+    const pp = e.props as { bodyColumns?: number; scroll?: { bodyRows?: number } }
+    const bodyCols = pp.bodyColumns ?? 40
+    const bodyRows = pp.scroll?.bodyRows ?? 0
     const b = await read($, board)
     const showNote = await read($, open)
     const isPri = await read($, showPri)
@@ -506,6 +525,11 @@ export const register: Register = (on, options) => {
     for (const t of shown) { const o = ownerOf(t, b); if (!owners.includes(o)) owners.push(o) }
     const sgroups = owners.map(o => ({ o, list: shown.filter(t => ownerOf(t, b) === o) }))
     const nowR = await $.clock.now()
+    const lay = layoutOf(bodyCols, bodyRows, isBySes ? sgroups.length : groups.length)
+    const svgW = Math.round(Math.max(200, Math.min(720, lay.usageCols * 7)))
+    // 1 行の題の幅：右の列（優先度・進捗率・理由）の分を残して、列の幅に収める
+    const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : 0)
+    const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
@@ -530,11 +554,11 @@ export const register: Register = (on, options) => {
 
     // 状態ごとのまとまり：見出しは色つき、行は 1 行（左に色の線・題は白・理由は右に薄く）
     const list = (
-      <Box flexDirection="column" gap={1}>
+      <Box flexDirection={lay.wide ? 'row' : 'column'} flexWrap={lay.wide ? 'wrap' : undefined} columnGap={lay.wide ? COL_GAP : undefined} rowGap={1}>
         {shown.length === 0 && <Text dimColor size="footnote">今は作業がありません</Text>}
         {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map((g, gi) => (
-          <Box key={g.key} flexDirection="column">
-            {g.s === undefined && <Text key={'sep-' + g.key} dimColor wrap="clip">{'─'.repeat(240)}</Text>}
+          <Box key={g.key} flexDirection="column" width={lay.wide ? lay.colW : undefined} flexShrink={0}>
+            {g.s === undefined && <Text key={'sep-' + g.key} dimColor>{'─'.repeat(Math.max(1, lay.colW))}</Text>}
             {g.s === undefined ? (
             <Box flexDirection="row" gap={1} marginBottom={0}>
               <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>
@@ -573,7 +597,7 @@ export const register: Register = (on, options) => {
                 </Box>
               ) : null,
               <Box key={t.id} flexDirection="row" gap={0}>
-                <Box width={cols ? titleW + 5 : undefined} flexGrow={cols ? 0 : 1} flexShrink={0}>
+                <Box width={cols ? rowTitleW : undefined} flexGrow={cols ? 0 : 1} flexShrink={0}>
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
                       <Text color={COLOR[t.status]}>▎</Text>
@@ -653,6 +677,45 @@ export const register: Register = (on, options) => {
         )}
       </Box>
     )
+    const optBtn = (
+      <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? 'ボタン表示 ▴' : 'ボタン表示 ▾'}</Text></Button>
+    )
+    const optsRow = isOpts && (
+      <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
+        <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
+        <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
+        <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>理由</Text></Button>
+        <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了自動削除</Text></Button>
+        <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション順</Text></Button>
+        <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッション</Text></Button>
+        <Button key="band-btn" variant="secondary" onPress={() => togglePref($, 'band')}><Text color={isBand ? ON_COLOR : undefined} dimColor={!isBand} weight={isBand ? 'semibold' : undefined}>入力欄の上</Text></Button>
+      </Box>
+    )
+    const foot = <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分で消える` : '完了は「見た」を押すまで残す'}</Text>
+    const errLine = b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>
+    if (lay.wide) {
+      // 横長：左に使用量、右に見出し・件数・ボタンを 1 行にまとめ、その下に一覧を何列かで並べる
+      return (
+        <Box flexDirection="row" gap={COL_GAP}>
+          <Box key="w-usage" flexDirection="column" gap={1} width={lay.usageCols} flexShrink={0}>
+            <Text weight="semibold" size="body">使用量</Text>
+            {usageBox}
+          </Box>
+          <Box key="w-tasks" flexDirection="column" gap={1} flexGrow={1} flexShrink={1}>
+            <Box flexDirection="row" gap={2} alignItems="center" flexWrap="wrap">
+              <Text weight="semibold" size="body">タスク</Text>
+              {pills}
+              <Box key="w-spacer" flexGrow={1} />
+              {optBtn}
+            </Box>
+            {optsRow}
+            {errLine}
+            {list}
+            {foot}
+          </Box>
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="column" gap={1}>
         <Text weight="semibold" size="body">使用量</Text>
@@ -660,24 +723,14 @@ export const register: Register = (on, options) => {
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
           <Text weight="semibold" size="body">タスク</Text>
           <Box flexDirection="row" gap={1}>
-            <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? 'ボタン表示 ▴' : 'ボタン表示 ▾'}</Text></Button>
+            {optBtn}
           </Box>
         </Box>
-        {isOpts && (
-          <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
-              <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
-              <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
-              <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>理由</Text></Button>
-              <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了自動削除</Text></Button>
-              <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション順</Text></Button>
-              <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッション</Text></Button>
-              <Button key="band-btn" variant="secondary" onPress={() => togglePref($, 'band')}><Text color={isBand ? ON_COLOR : undefined} dimColor={!isBand} weight={isBand ? 'semibold' : undefined}>入力欄の上</Text></Button>
-          </Box>
-        )}
+        {optsRow}
         {pills}
-        {b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>}
+        {errLine}
         {list}
-        <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分で消える` : '完了は「見た」を押すまで残す'}</Text>
+        {foot}
       </Box>
     )
   })

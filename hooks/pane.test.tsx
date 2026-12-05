@@ -13,3 +13,59 @@ test('パネルが描ける', async ($, on) => {
   expect(t).toBeTruthy()
   await ui.unmount()
 })
+
+// 3 つのセッションの作業（セッション順で 3 つのまとまりになる）
+const TASKS = JSON.stringify({
+  doneHideMinutes: 5,
+  tasks: [
+    { id: 'a1', title: 'ログイン画面の直し', status: 'doing', owner: 'アプリ作り' },
+    { id: 'b1', title: '説明を書く', status: 'todo', owner: '文書' },
+    { id: 'c1', title: '試験を足す', status: 'hold', owner: '試験' },
+  ],
+})
+
+async function start($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1]) {
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: Date.now() }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('command.register', () => ({ value: { command: 'task-panel-mod' } }))
+  on('fs.read', () => ({ value: TASKS }))
+  const kv = new Map<string, unknown>()
+  on('store.get', (_, e) => ({ value: kv.get(e.key) }))
+  on('store.set', (_, e) => { kv.set(e.key, e.value); return { value: { isSet: true } } })
+  on('store.keys', () => ({ value: [...kv.keys()] }))
+  on('store.delete', (_, e) => { kv.delete(e.key); return { value: undefined } })
+  on('session.id', () => ({ value: 'local_test' }))
+  on('ui.status', () => ({ value: undefined }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+}
+
+test('横長の置き場では、使用量を左に置き、一覧を何列かに分ける', async ($, on) => {
+  await start($, on)
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface, props: { ...PANE.props, bodyColumns: 200, scroll: { offset: 0, bodyRows: 16 } } })
+    expect(await ui.find({ key: 'w-usage' })).toBeTruthy()
+    expect(await ui.find({ key: 'w-tasks' })).toBeTruthy()
+    const groups = await Promise.all(['o:アプリ作り', 'o:文書', 'o:試験'].map(k => ui.find({ key: k })))
+    for (const g of groups) {
+      expect(g).toBeTruthy()
+      // 200 - 使用量 40 - 間 2 = 158 を 3 列に分ける
+      expect(g?.props.width).toBe(51)
+    }
+    expect(await ui.find({ type: 'Text', text: /ログイン画面の直し/ })).toBeTruthy()
+    await ui.unmount()
+  }
+})
+
+test('縦長・幅の狭い置き場では、今までどおり縦に並べる', async ($, on) => {
+  await start($, on)
+  for (const [cols, rows] of [[60, 40], [120, 60], [90, 10]] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: cols, scroll: { offset: 0, bodyRows: rows } } })
+    expect(await ui.find({ key: 'w-usage' })).toBeUndefined()
+    const g = await ui.find({ key: 'o:アプリ作り' })
+    expect(g).toBeTruthy()
+    expect(g?.props.width).toBeUndefined()
+    await ui.unmount()
+  }
+})
