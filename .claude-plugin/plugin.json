@@ -1,6 +1,6 @@
 {
   "name": "task-panel-mod",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "作業の一覧（タスク）と使用量を、右の欄のパネルと入力欄の上の 1 行に色つきで出す",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -10,5 +10,9 @@
       "description": "読みこむタスクの JSON ファイルのフルパス",
       "default": ""
     }
-  }
+  },
+  "author": {
+    "name": "kei042"
+  },
+  "license": "MIT"
 }

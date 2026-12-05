@@ -30,7 +30,7 @@ claude plugin install task-panel-mod@task-panel-mod
 
 | 項目 | 中身 |
 | --- | --- |
-| `file`（一覧のファイル） | 読みこむ JSON のフルパス。空なら、開いているフォルダの `.claude/tasks.json` を読みます。いくつものフォルダで同じ一覧を使いたいときは、ここにフルパスを入れます（settings.json の `pluginConfigs["task-panel-mod"].options.file`）。 |
+| `file`（一覧のファイル） | 読みこむ JSON のフルパス。空なら、開いているフォルダの `.claude/tasks.json` を読みます。いくつものフォルダでセッションを開くなら、`~/.claude/tasks.json`（例：`C:/Users/<名前>/.claude/tasks.json`）のように 1 か所に決めてフルパスを入れるのがおすすめです。どのフォルダのセッションも同じ一覧を見て、全部の作業が 1 つのパネルに出ます（settings.json の `pluginConfigs["task-panel-mod"].options.file`）。 |
 
 ## タスク.json の形
 

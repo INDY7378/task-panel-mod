@@ -138,11 +138,26 @@ function firstRunText(): string {
 }
 
 // ボタンの入り切りは $.store に残し、次に開くセッションもその設定で始める（初めの値は最初の 1 回だけ）
-const PREF_ATOMS = { showPri, showPct, note: open, band, mine, bySession, autoHide, showOpts } as const
-type PrefKey = keyof typeof PREF_ATOMS
+type PrefKey = 'showPri' | 'showPct' | 'note' | 'band' | 'mine' | 'bySession' | 'autoHide' | 'showOpts'
+const PREF_KEYS: PrefKey[] = ['showPri', 'showPct', 'note', 'band', 'mine', 'bySession', 'autoHide', 'showOpts']
+
+// 検査が読めるよう、atom ごとに書き分ける（f が undefined なら今の値を返すだけ）
+async function setPref($: EngineInterface, k: PrefKey, f?: (x: boolean) => boolean): Promise<boolean> {
+  const g = f ?? ((x: boolean) => x)
+  switch (k) {
+    case 'showPri': return update($, showPri, g)
+    case 'showPct': return update($, showPct, g)
+    case 'note': return update($, open, g)
+    case 'band': return update($, band, g)
+    case 'mine': return update($, mine, g)
+    case 'bySession': return update($, bySession, g)
+    case 'autoHide': return update($, autoHide, g)
+    case 'showOpts': return update($, showOpts, g)
+  }
+}
 
 async function togglePref($: EngineInterface, k: PrefKey): Promise<void> {
-  const v = await update($, PREF_ATOMS[k], x => !x)
+  const v = await setPref($, k, x => !x)
   try {
     const cur = (await $.store.get('prefs')) as Record<string, boolean> | undefined
     await $.store.set('prefs', { ...(cur && typeof cur === 'object' ? cur : {}), [k]: v })
@@ -154,9 +169,9 @@ async function loadPrefs($: EngineInterface): Promise<void> {
   try {
     const cur = (await $.store.get('prefs')) as Record<string, unknown> | undefined
     if (!cur || typeof cur !== 'object') return
-    for (const k of Object.keys(PREF_ATOMS) as PrefKey[]) {
+    for (const k of PREF_KEYS) {
       const v = cur[k]
-      if (typeof v === 'boolean') await update($, PREF_ATOMS[k], () => v)
+      if (typeof v === 'boolean') await setPref($, k, () => v)
     }
   } catch {}
 }
