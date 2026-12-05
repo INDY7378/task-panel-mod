@@ -77,7 +77,7 @@ function parse(text: string): Board {
       status: o.status,
       note: typeof o.note === 'string' ? o.note : undefined,
       priority: o.priority === 'high' || o.priority === 'low' ? o.priority : 'mid',
-      active: o.active === true,
+      active: o.active === true && o.status === 'doing',
       pct: Number.isFinite(Number(o.pct)) && o.pct !== undefined && o.pct !== null ? Math.max(0, Math.min(100, Math.round(Number(o.pct)))) : o.status === 'done' ? 100 : 0,
       doneAt: typeof o.doneAt === 'string' ? o.doneAt : undefined,
       open: typeof o.open === 'string' && /^local_[\w-]+$/.test(o.open) ? o.open : undefined,
