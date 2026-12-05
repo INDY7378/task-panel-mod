@@ -1,6 +1,6 @@
 # task-panel-mod
 
-**入れ方（いちばんかんたん）**：この URL（https://github.com/kei042/task-panel-mod）を Claude Code に貼って「これ入れて」と頼めば、Claude が入れてくれます。
+**入れ方（いちばんかんたん）**：この URL <https://github.com/kei042/task-panel-mod> を Claude Code に貼って「これ入れて」と頼めば、Claude が入れてくれます。
 
 Claude Code の右の欄に「タスク管理」のパネルを出す mod です。上に使用量（5 時間・週間・文脈）、下に作業の一覧を、状態ごとに色を分けて並べます。入力欄の上にも 1 行で件数を出し、押すと状態ごとの作業が開きます。
 
