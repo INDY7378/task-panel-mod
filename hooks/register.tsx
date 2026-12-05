@@ -83,6 +83,8 @@ function parse(text: string): Board {
       open: typeof o.open === 'string' && /^local_[\w-]+$/.test(o.open) ? o.open : undefined,
       owner: typeof o.owner === 'string' && o.owner.trim() !== '' ? o.owner.trim() : undefined,
       sessions: typeof o.session === 'string' ? [o.session] : Array.isArray(o.session) ? o.session.filter((x): x is string => typeof x === 'string') : undefined,
+      workers: typeof o.worker === 'string' ? [o.worker] : Array.isArray(o.worker) ? o.worker.filter((x): x is string => typeof x === 'string') : undefined,
+      at: typeof o.at === 'string' ? o.at : undefined,
     })
   }
   // 同じ id の作業が何度書かれていても 1 行だけ出す（あとに書かれた物を使う）
@@ -117,10 +119,11 @@ function keepText(): string {
     '# タスク管理（task-panel-mod）',
     `利用者は作業の一覧（${FILE}。相対の場所なら作業フォルダから）をパネルで見ている。このセッションで利用者に頼まれた作業は、1 回で終わる確認や調べ物（例：PR を見て）も含めて、必ずこの一覧に書いて管理する（あいさつや雑談だけは書かない）。1 回で終わった作業は、done と doneAt を付けて 1 行書けばよい。`,
     `- 手を付ける前に、まず行を足してから作業を始める（1 回で終わる作業も、先に doing で書いてから。終わってから書くのは不可）。id は短く重ならない物、status は doing、owner はこのセッションの名前、session は "${MY_ID}"、pct・title・note も書く。`,
+    '- 黄色（動いている）はパネルが自動で決める。active は書かなくてよい。',
     '- priority は、利用者が「急ぎ」「最優先」と言えば high、「あとでいい」と言えば low、それ以外は必ず mid（自分の判断で high・low にしない）。',
     '- 進んだとき・止まったとき：pct と note を直す。利用者の確認・答え待ちなら check、あえて止めるなら hold。終わったら done にし、doneAt に今の時刻（ISO）。',
     '- 書くときは毎回ファイルを読み直し、自分の行だけを変える（ほかのセッションの行は消さない・変えない）。',
-    '- ほかのセッションから頼まれて動いているときは、頼んだ側が書くので、自分では行を足さない。',
+    `- ほかのセッションから頼まれて動いているときは、頼んだ側が書くので、自分では行を足さない。ただし、頼まれた作業の行の worker（配列）に "${MY_ID}" が無ければ、そこだけ足す（ほかは変えない）。`,
     '- 形・決まり：title は 15 文字以内、note は「何が済んで、次に何を待つか」を 30 文字くらいで。',
   ].join(NL)
 }
@@ -218,6 +221,101 @@ function visible(b: Board, now: number, hide: boolean, seenList: string[] = [], 
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || PRI_ORDER[a.priority ?? 'mid'] - PRI_ORDER[b.priority ?? 'mid'] || (b.pct ?? -1) - (a.pct ?? -1))
 }
 
+// ── 動いているかの自動判定 ──
+// 各セッションは、道具を使うたび（20 秒に 1 回まで）に「今動いた」時刻を $.store（セッションどうしで共有の小さな JSON）へ書く。
+// セッションの名前も、送るたびに届く題（session_title）を同じ所へ書く。パネルはそれを読んで、黄色と担当の名前を決める。
+const ACT_PREFIX = 'act:'
+const NAME_PREFIX = 'name:'
+const ACT_EVERY = 20_000
+const LIVE_MS = 120_000 // これ以内に動いていれば「動いている」
+const MANUAL_MS = 600_000 // 手で書いた active も、係がこれ以上止まっていれば黄色にしない
+const STALE_MS = 30 * 60_000 // 対応中のまま、これ以上書きかわらなければ、くすませる
+const FORGET_MS = 86_400_000 // 1 日動いていない記録は消す
+let lastTouch = 0
+
+async function touch($: EngineInterface): Promise<void> {
+  if (MY_ID === '') return
+  try {
+    const now = await $.clock.now()
+    if (now - lastTouch < ACT_EVERY) return
+    lastTouch = now
+    await $.store.set(ACT_PREFIX + MY_ID, now)
+  } catch {}
+}
+
+async function saveName($: EngineInterface, title: unknown): Promise<void> {
+  if (MY_ID === '' || typeof title !== 'string' || title.trim() === '') return
+  try {
+    const key = NAME_PREFIX + MY_ID
+    if ((await $.store.get(key)) !== title.trim()) await $.store.set(key, title.trim())
+  } catch {}
+}
+
+/** 共有の記録を読む：セッションごとの最後に動いた時刻と名前。古い記録はついでに消す */
+async function readShared($: EngineInterface, now: number): Promise<{ act: Record<string, number>; names: Record<string, string> }> {
+  const act: Record<string, number> = {}
+  const names: Record<string, string> = {}
+  try {
+    for (const k of await $.store.keys()) {
+      if (k.startsWith(ACT_PREFIX)) {
+        const v = Number(await $.store.get(k))
+        if (!Number.isFinite(v) || now - v > FORGET_MS) { try { await $.store.delete(k); await $.store.delete(NAME_PREFIX + k.slice(ACT_PREFIX.length)) } catch {} }
+        else act[k.slice(ACT_PREFIX.length)] = v
+      } else if (k.startsWith(NAME_PREFIX)) {
+        const v = await $.store.get(k)
+        if (typeof v === 'string') names[k.slice(NAME_PREFIX.length)] = v
+      }
+    }
+  } catch {}
+  return { act, names }
+}
+
+/** 行の中身が最後に変わった時刻（行に at があればそれ、無ければ中身の変化を見て覚える） */
+const rowSig = (t: Task) => [t.status, t.pct ?? '', t.note ?? '', t.title].join('|')
+async function trackRows($: EngineInterface, tasks: Task[], now: number): Promise<Record<string, number>> {
+  let held: Record<string, { s: string; at: number }> = {}
+  try {
+    const v = await $.store.get('rowSeen')
+    if (v && typeof v === 'object') held = v as Record<string, { s: string; at: number }>
+  } catch {}
+  const next: Record<string, { s: string; at: number }> = {}
+  const out: Record<string, number> = {}
+  let changed = false
+  for (const t of tasks) {
+    if (t.status !== 'doing') continue
+    const sig = rowSig(t)
+    const old = held[t.id]
+    const at = old && old.s === sig ? old.at : now
+    if (!old || old.s !== sig) changed = true
+    next[t.id] = { s: sig, at }
+    const own = t.at ? Date.parse(t.at) : NaN
+    out[t.id] = Number.isFinite(own) ? own : at
+  }
+  if (changed || Object.keys(held).length !== Object.keys(next).length) { try { await $.store.set('rowSeen', next) } catch {} }
+  return out
+}
+
+/** 黄色にするか：対応中で、受け持つ係（worker、無ければ session）が今動いていれば */
+const bare = (id: string) => id.replace(/^local_/, '')
+function isLive(t: Task, b: Board, now: number): boolean {
+  if (t.status !== 'doing') return false
+  const ids = (t.workers && t.workers.length > 0 ? t.workers : t.sessions ?? []).map(bare)
+  const last = Math.max(0, ...ids.map(id => b.act?.[id] ?? 0))
+  if (last > 0 && now - last < LIVE_MS) return true
+  if (t.active) return ids.length === 0 || b.act === undefined || (last > 0 && now - last < MANUAL_MS)
+  return false
+}
+/** 対応中のまま長く書きかわっていない（黄色の物はくすませない） */
+function isStale(t: Task, b: Board, now: number): boolean {
+  const at = b.rowAt?.[t.id]
+  return t.status === 'doing' && at !== undefined && now - at > STALE_MS
+}
+/** 担当の見出し：行の session からセッションの今の名前を引く。分からなければ owner の文字 */
+function ownerOf(t: Task, b: Board): string {
+  for (const id of t.sessions ?? []) { const n = b.names?.[id.replace(/^local_/, "")]; if (n) return n }
+  return t.owner ?? 'そのほか'
+}
+
 async function load($: EngineInterface): Promise<void> {
   if ((await read($, seen)).length === 0) {
     const stored = await $.store.get('seen')
@@ -242,6 +340,9 @@ async function load($: EngineInterface): Promise<void> {
       }
     }
   }
+  const nowL = await $.clock.now()
+  const shared = await readShared($, nowL)
+  next = { ...next, act: shared.act, names: shared.names, rowAt: await trackRows($, next.tasks, nowL) }
   await update($, board, () => next)
   const shown = visible(next, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
   const n = (s: TaskStatus) => shown.filter(t => t.status === s).length
@@ -342,6 +443,22 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // 動いた印：道具を使うたび（20 秒に 1 回まで）。待たずに先へ流すので、道具の速さは変わらない
+  on('tool.call', async ($, e, next) => {
+    void touch($)
+    return next(e)
+  })
+  // セッションの名前：送るたび・始まるときに届く題を覚える（名前を変えたら、次に送ったときに替わる）
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    void touch($)
+    await saveName($, e.session_title)
+    return next(e)
+  })
+  on('classic.SessionStart', async ($, e, next) => {
+    await saveName($, e.session_title)
+    return next(e)
+  })
+
   on('session.measure', async ($, e, next) => {
     await update($, usage, () => ({
       limits: e.rateLimits.map(r => ({ kind: r.kind, pct: r.percentUsed, resetsAt: r.resetsAt })),
@@ -386,8 +503,9 @@ export const register: Register = (on, options) => {
     const isBySes = await read($, bySession)
     const foldList = await read($, folded)
     const owners: string[] = []
-    for (const t of shown) { const o = t.owner ?? 'そのほか'; if (!owners.includes(o)) owners.push(o) }
-    const sgroups = owners.map(o => ({ o, list: shown.filter(t => (t.owner ?? 'そのほか') === o) }))
+    for (const t of shown) { const o = ownerOf(t, b); if (!owners.includes(o)) owners.push(o) }
+    const sgroups = owners.map(o => ({ o, list: shown.filter(t => ownerOf(t, b) === o) }))
+    const nowR = await $.clock.now()
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
@@ -459,7 +577,7 @@ export const register: Register = (on, options) => {
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
                       <Text color={COLOR[t.status]}>▎</Text>
-                      <Text dimColor={t.status === 'done'} color={t.active ? COLOR.doing : undefined} weight={t.active ? 'semibold' : undefined}>{t.title}</Text>
+                      <Text dimColor={t.status === 'done' || (!isLive(t, b, nowR) && isStale(t, b, nowR))} color={isLive(t, b, nowR) ? COLOR.doing : undefined} weight={isLive(t, b, nowR) ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
                 </Box>
@@ -570,6 +688,7 @@ export const register: Register = (on, options) => {
     const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
     if (shown.length === 0) return next(e)
     const isOpen = await read($, bandOpen)
+    const nowB = await $.clock.now()
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
     const { Box, Text, Button } = $.ui.resolve(e)
     const groups = (['doing', 'check', 'hold', 'todo', 'done'] as TaskStatus[])
@@ -610,7 +729,7 @@ export const register: Register = (on, options) => {
                   <Button key={'bq-' + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text size="footnote">
                       <Text color={COLOR[g.s]}>▎</Text>
-                      <Text dimColor={g.s === 'done'} color={t.active ? COLOR.doing : undefined} weight={t.active ? 'semibold' : undefined}>{t.title}</Text>
+                      <Text dimColor={g.s === 'done' || (!isLive(t, b, nowB) && isStale(t, b, nowB))} color={isLive(t, b, nowB) ? COLOR.doing : undefined} weight={isLive(t, b, nowB) ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
                 </Box>
