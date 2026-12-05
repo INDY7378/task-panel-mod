@@ -1,0 +1,461 @@
+import { atom, read, update } from 'claude-code'
+import type { Register, EngineInterface } from 'claude-code'
+
+import type { Board, Task, TaskStatus, Usage, Priority } from '../types'
+
+// 作業の一覧（Claude が書きかえる JSON）。場所は設定（userConfig の file）で変えられる。
+// 設定が空なら、開いているフォルダの .claude/tasks.json を読む
+const DEFAULT_FILE = '.claude/tasks.json'
+let FILE = DEFAULT_FILE
+const PANE = 'task-panel-mod'
+const TITLE = 'タスク管理'
+const EMPTY: Board = { doneHideMinutes: 5, tasks: [] }
+
+const board = atom({ plugin: 'task-panel-mod', key: 'board' } as const, EMPTY, { shape: 'board-1' })
+const open = atom({ plugin: 'task-panel-mod', key: 'open' } as const, true, { shape: 'open-2' })
+const seen = atom({ plugin: 'task-panel-mod', key: 'seen' } as const, [] as string[], { shape: 'seen-1' })
+const autoHide = atom({ plugin: 'task-panel-mod', key: 'autoHide' } as const, false, { shape: 'hide-1' })
+const showPri = atom({ plugin: 'task-panel-mod', key: 'showPri' } as const, true, { shape: 'pri-1' })
+const showPct = atom({ plugin: 'task-panel-mod', key: 'showPct' } as const, true, { shape: 'pct-1' })
+const band = atom({ plugin: 'task-panel-mod', key: 'band' } as const, false, { shape: 'band-1' })
+const bandPick = atom({ plugin: 'task-panel-mod', key: 'bandPick' } as const, '' as TaskStatus | '', { shape: 'pick-1' })
+
+// 色：対応中＝黄・未着手＝白・保留＝赤・完了＝グレー
+const COLOR: Record<TaskStatus, string> = { doing: '#e5c07b', check: '#c678dd', todo: '#f2f2f2', hold: '#e06c75', done: '#8a8a8a' }
+const LABEL: Record<TaskStatus, string> = { doing: '対応中', check: '確認待ち', todo: '未着手', hold: '保留', done: '完了' }
+const ORDER: Record<TaskStatus, number> = { doing: 0, check: 1, hold: 2, todo: 3, done: 4 }
+
+const bandOpen = atom({ plugin: 'task-panel-mod', key: 'bandOpen' } as const, false, { shape: 'bopen-1' })
+const usage = atom({ plugin: 'task-panel-mod', key: 'usage' } as const, { limits: [], ctx: 0, ctxTokens: 0, ctxWindow: 0 } as Usage, { shape: 'usage-1' })
+
+// 使用量：Claude 本体の数字を自分で読む（使用量のペースの mod には触らない）
+const WIN: Record<string, { name: string; span: number }> = {
+  five_hour: { name: '5時間', span: 5 * 3600_000 },
+  seven_day: { name: '週間', span: 7 * 86400_000 },
+}
+function left(ms: number): string {
+  if (ms <= 0) return 'まもなく'
+  const h = Math.floor(ms / 3600_000), d = Math.floor(h / 24)
+  return d > 0 ? `${d}日${h % 24}時間` : `${h}時間${Math.floor((ms % 3600_000) / 60_000)}分`
+}
+async function measure($: EngineInterface): Promise<void> {
+  try {
+    const u = await $.session.usage()
+    await update($, usage, () => ({
+      limits: u.rateLimits.map(r => ({ kind: r.kind, pct: r.percentUsed, resetsAt: r.resetsAt })),
+      ctx: u.context.percent ?? 0,
+      ctxTokens: u.context.tokens ?? 0,
+      ctxWindow: u.context.window,
+    }))
+  } catch {}
+}
+
+// 優先度：高＝赤・中＝白・低＝青（ふだんは中）
+const PRI_COLOR: Record<Priority, string> = { high: '#e06c75', mid: '#f2f2f2', low: '#4a90d9' }
+const PRI_LABEL: Record<Priority, string> = { high: '高', mid: '中', low: '低' }
+const PRI_ORDER: Record<Priority, number> = { high: 0, mid: 1, low: 2 }
+
+const isStatus = (v: unknown): v is TaskStatus => v === 'doing' || v === 'check' || v === 'todo' || v === 'hold' || v === 'done'
+
+function parse(text: string): Board {
+  const raw = JSON.parse(text) as Record<string, unknown>
+  const min = Number(raw.doneHideMinutes)
+  const tasks: Task[] = []
+  for (const t of Array.isArray(raw.tasks) ? raw.tasks : []) {
+    const o = t as Record<string, unknown>
+    if (typeof o.title !== 'string' || !isStatus(o.status)) continue
+    tasks.push({
+      id: typeof o.id === 'string' ? o.id : o.title,
+      title: o.title,
+      status: o.status,
+      note: typeof o.note === 'string' ? o.note : undefined,
+      priority: o.priority === 'high' || o.priority === 'low' ? o.priority : 'mid',
+      active: o.active === true,
+      pct: Number.isFinite(Number(o.pct)) && o.pct !== undefined && o.pct !== null ? Math.max(0, Math.min(100, Math.round(Number(o.pct)))) : o.status === 'done' ? 100 : 0,
+      doneAt: typeof o.doneAt === 'string' ? o.doneAt : undefined,
+    })
+  }
+  return {
+    doneHideMinutes: Number.isFinite(min) && min >= 0 ? min : 5,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
+    tasks,
+  }
+}
+
+/** 完了から doneHideMinutes 分たった物は出さない（doneAt が無い完了も出さない） */
+const NL = String.fromCharCode(10)
+
+// 入れる所の前に字があり、行の頭でなければ、先に改行を入れる（続けて押しても 1 行ずつ並ぶ）
+async function lead($: EngineInterface): Promise<string> {
+  try {
+    const { text, cursor } = await $.prompt.read()
+    const before = text.slice(0, cursor ?? text.length)
+    return before !== '' && !before.endsWith(NL) ? NL : ''
+  } catch { return '' }
+}
+
+async function toggleHide($: EngineInterface): Promise<void> {
+  await update($, autoHide, v => !v)
+  await load($)
+}
+
+const seenKey = (t: Task) => `${t.id}|${t.doneAt ?? ''}`
+
+// 「見た」を押すと、今出ている完了を見た印にする（次からは出ない）。印は $.store に残し、窓を開き直しても消えない
+async function markSeen($: EngineInterface, list: Task[]): Promise<void> {
+  const keys = list.map(seenKey)
+  const next = await update($, seen, v => [...new Set([...v, ...keys])].slice(-500))
+  await $.store.set('seen', next)
+}
+
+function visible(b: Board, now: number, hide: boolean, seenList: string[] = []): Task[] {
+  const seenSet = new Set(seenList)
+  const limit = b.doneHideMinutes * 60_000
+  return b.tasks
+    .filter(t => {
+      if (t.status !== 'done') return true
+      if (!hide) return !seenSet.has(seenKey(t))
+      const at = t.doneAt ? Date.parse(t.doneAt) : NaN
+      return Number.isFinite(at) && now - at < limit
+    })
+    .sort((a, b) => ORDER[a.status] - ORDER[b.status] || PRI_ORDER[a.priority ?? 'mid'] - PRI_ORDER[b.priority ?? 'mid'] || (b.pct ?? -1) - (a.pct ?? -1))
+}
+
+async function load($: EngineInterface): Promise<void> {
+  if ((await read($, seen)).length === 0) {
+    const stored = await $.store.get('seen')
+    if (Array.isArray(stored) && stored.length > 0) await update($, seen, () => stored.filter((x): x is string => typeof x === 'string'))
+  }
+  let next: Board
+  try {
+    next = parse(await $.fs.read(FILE))
+  } catch {
+    next = { ...EMPTY, error: '一覧のファイルを読めません：' + FILE }
+  }
+  await update($, board, () => next)
+  const shown = visible(next, await $.clock.now(), await read($, autoHide), await read($, seen))
+  const n = (s: TaskStatus) => shown.filter(t => t.status === s).length
+  $.ui.status(`タスク 対応中${n('doing')}・確認待ち${n('check')}・保留${n('hold')}・未着手${n('todo')}`)
+}
+
+async function ensureOpen($: EngineInterface): Promise<void> {
+  try {
+    const panes = await $.ui.panes()
+    const isOpen = panes.some(p => p.id === PANE)
+    if (!isOpen) await $.ui.open({ id: PANE, title: TITLE})
+  } catch {}
+}
+
+
+/** 押した作業を、入力欄のカーソルの所に入れる（送りはしない） */
+async function quote($: EngineInterface, t: Task): Promise<void> {
+  try {
+    await $.prompt.fill({ text: `${await lead($)}【${LABEL[t.status]}・優先度${PRI_LABEL[t.priority ?? 'mid']}：${t.title}${t.pct !== undefined ? ` ${t.pct}%` : ''}${t.note ? `（${t.note}）` : ''}】`, mode: 'insert' })
+  } catch {}
+}
+
+/** 見出しを押すと、その状態の作業を全部まとめて入力欄に入れる */
+/** 進み：% に合わせて、くすんだ朱から緑へなめらかに色が移る */
+function pctColor(p: number): string {
+  // 0% はくすんだ朱 → 50% 山吹 → 100% あざやかな緑へ、なめらかに移る（彩度も上がる）
+  const t = Math.max(0, Math.min(100, p)) / 100
+  const h = 15 + t * 110, sat = 0.3 + t * 0.5, l = 0.6
+  const k = (n: number) => (n + h / 30) % 12
+  const a = sat * Math.min(l, 1 - l)
+  const f = (n: number) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))))
+  return '#' + [f(0), f(8), f(4)].map(v => v.toString(16).padStart(2, '0')).join('')
+}
+/** 帯の中身：青＝使った分、黄の線＝経過、緑の線＝見込み（usage-pace と同じ見せ方） */
+type BarPart = { w: number; fill: boolean; mark?: string }
+function barParts(used: number, passed: number, proj: number | null): BarPart[] {
+  const u = Math.max(0, Math.min(100, used))
+  const marks: { at: number; color: string }[] = []
+  if (Number.isFinite(passed)) marks.push({ at: Math.max(0, Math.min(100, passed)), color: '#e5c07b' })
+  if (proj !== null) marks.push({ at: Math.max(0, Math.min(100, proj)), color: proj > 100 ? '#e06c75' : '#4ec96b' })
+  marks.sort((a, b) => a.at - b.at)
+  const out: BarPart[] = []
+  let x = 0
+  const run = (to: number) => {
+    if (to <= x) return
+    if (x < u) { const e = Math.min(u, to); out.push({ w: e - x, fill: true }); x = e }
+    if (to > x) { out.push({ w: to - x, fill: false }); x = to }
+  }
+  for (const m of marks) { run(m.at); out.push({ w: 0, fill: false, mark: m.color }) }
+  run(100)
+  return out
+}
+/** 細い帯（SVG）：枠＝100%、青＝使った分、黄の線＝経過、緑の線＝見込み */
+function meterSvg(used: number, passed: number, proj: number | null, width: number): string {
+  const x = (v: number) => (Math.max(0, Math.min(100, v)) / 100) * (width - 2) + 1
+  const out = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 12" width="${width}" height="12">`,
+    `<rect x="0.5" y="3.5" width="${width - 1}" height="5" rx="2.5" fill="#80808030" stroke="#80808080" stroke-width="1"/>`,
+    `<rect x="1" y="4" width="${(x(used) - 1).toFixed(1)}" height="4" rx="2" fill="#4a90d9"/>`,
+  ]
+  if (Number.isFinite(passed)) out.push(`<rect x="${(x(passed) - 1).toFixed(1)}" y="0" width="2" height="12" fill="#e5c07b"/>`)
+  if (proj !== null) out.push(`<rect x="${(x(proj) - 1).toFixed(1)}" y="0" width="2" height="12" fill="${proj > 100 ? '#e06c75' : '#4ec96b'}"/>`)
+  out.push('</svg>')
+  return out.join('')
+}
+async function quoteAll($: EngineInterface, s: TaskStatus, list: Task[]): Promise<void> {
+  try {
+    const lines = list.map(t => `・${t.title}${t.pct !== undefined ? ` ${t.pct}%` : ''}${t.note ? `（${t.note}）` : ''}`).join(NL)
+    await $.prompt.fill({ text: `${await lead($)}【${LABEL[s]} ${list.length}件】${NL}${lines}${NL}`, mode: 'insert' })
+  } catch {}
+}
+
+/** 見込み：今のペースのままリセットまで使ったときの % （usage-pace と同じ考え方：使用 ÷ 経過） */
+function projection(pct: number, passed: number): number | null {
+  return Number.isFinite(passed) && passed >= 0.1 ? Math.round((pct / passed) * 100) : null
+}
+
+export const register: Register = (on, options) => {
+  const f = typeof options?.file === 'string' ? options.file.trim() : ''
+  FILE = f !== '' ? f : DEFAULT_FILE
+  on('session.start', async ($, e, next) => {
+    try { await $.command.register({ name: 'task-panel-mod', description: 'タスクのパネルを開く' }) } catch {}
+    try { await load($) } catch {}
+    await measure($)
+    $.clock.every(15_000, () => load($))
+    await ensureOpen($)
+    return next(e)
+  })
+
+  on('session.measure', async ($, e, next) => {
+    await update($, usage, () => ({
+      limits: e.rateLimits.map(r => ({ kind: r.kind, pct: r.percentUsed, resetsAt: r.resetsAt })),
+      ctx: e.context.percent ?? 0,
+      ctxTokens: e.context.tokens ?? 0,
+      ctxWindow: e.context.window,
+    }))
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    await ensureOpen($)
+    return next(e)
+  })
+
+  on('command.run', { command: 'task-panel-mod' }, async $ => {
+    await load($)
+    await $.ui.open({ id: PANE, title: TITLE })
+    return { text: 'タスクのパネルを開きました。' }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const table = $.ui.resolve(e)
+    const { Box, Text, Button, Progress } = table
+    const Svg = 'Svg' in table ? table.Svg : undefined
+    const svgW = Math.round(Math.max(200, Math.min(720, ((e.props as { bodyColumns?: number }).bodyColumns ?? 40) * 7)))
+    const b = await read($, board)
+    const showNote = await read($, open)
+    const isPri = await read($, showPri)
+    const isHide = await read($, autoHide)
+    const isPct = await read($, showPct)
+    const cols = showNote || isPri || isPct
+    const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen))
+    // 題の列の幅：今出ている題のうち、いちばん長い物に合わせる（全角は 2 マス）
+    const cells = (x: string) => [...x].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1.45 : 0.8), 0)
+    const titleW = Math.ceil(Math.max(0, ...shown.map(t => cells(t.title)))) + 2
+    const groups = (['doing', 'check', 'hold', 'todo', 'done'] as TaskStatus[])
+      .map(s => ({ s, list: shown.filter(t => t.status === s) }))
+      .filter(g => g.list.length > 0)
+
+    // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
+    const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
+    const pills = (
+      <Box flexDirection="row" gap={2} alignItems="flex-end">
+        {(['doing', 'check', 'hold', 'todo'] as TaskStatus[]).map(st => (
+          <Box key={st} flexDirection="row" gap={1} alignItems="flex-end">
+            <Text color={COLOR[st]} size="title" weight="bold" tabular>{String(cnt(st))}</Text>
+            <Text dimColor size="caption">{LABEL[st]}</Text>
+          </Box>
+        ))}
+        <Box key="rest" flexDirection="row" gap={1} alignItems="flex-end">
+          <Text color="#4a90d9" size="title" weight="bold" tabular>{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
+          <Text dimColor size="caption">残り</Text>
+        </Box>
+      </Box>
+    )
+
+    // 状態ごとのまとまり：見出しは色つき、行は 1 行（左に色の線・題は白・理由は右に薄く）
+    const list = (
+      <Box flexDirection="column" gap={1}>
+        {shown.length === 0 && <Text dimColor size="footnote">今は作業がありません</Text>}
+        {groups.map(g => (
+          <Box key={g.s} flexDirection="column">
+            <Box flexDirection="row" gap={1} marginBottom={0}>
+              <Button key={"all-" + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s, g.list)}>
+                <Text color={COLOR[g.s]} size="caption" weight="semibold">{LABEL[g.s]}</Text>
+              </Button>
+              <Text dimColor size="caption">{g.list.length}</Text>
+              {g.s === 'done' && !isHide && (
+                <Box key="seen-box">
+                  <Button key="seen-btn" plain hover={{ underline: true }} onPress={() => markSeen($, g.list)}>
+                    <Text color="#4a90d9" size="caption">見た</Text>
+                  </Button>
+                </Box>
+              )}
+            </Box>
+            {g.list.map(t => (
+              <Box key={t.id} flexDirection="row" gap={0}>
+                <Box width={cols ? titleW + 5 : undefined} flexGrow={cols ? 0 : 1} flexShrink={0}>
+                  <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
+                    <Text wrap="truncate-end">
+                      <Text color={COLOR[g.s]}>▎</Text>
+                      <Text dimColor={g.s === 'done'} color={t.active ? COLOR.doing : undefined} weight={t.active ? 'semibold' : undefined}>{t.title}</Text>
+                    </Text>
+                  </Button>
+                </Box>
+                {(isPri || isPct) && <Text dimColor>│ </Text>}
+                {isPri && (
+                  <Box width={3} flexShrink={0}>
+                    <Text color={PRI_COLOR[t.priority ?? 'mid']} weight="semibold" dimColor={g.s === 'done'}>{PRI_LABEL[t.priority ?? 'mid']}</Text>
+                  </Box>
+                )}
+                {isPct && (
+                <Box width={6} flexShrink={0} justifyContent="flex-end">
+                  {t.pct !== undefined && (
+                    <Text color={pctColor(t.pct)} weight="semibold" tabular>{`${t.pct}%`}</Text>
+                  )}
+                </Box>
+                )}
+                {showNote && <Text dimColor>{isPri || isPct ? ' │ ' : '│ '}</Text>}
+                {showNote && t.note && (
+                  <Box flexGrow={1} flexShrink={1}>
+                    <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
+                  </Box>
+                )}
+              </Box>
+            ))}
+          </Box>
+        ))}
+      </Box>
+    )
+
+    const isBand = await read($, band)
+    const u = await read($, usage)
+    const now = await $.clock.now()
+    const usageBox = (
+      <Box flexDirection="column" gap={1}>
+        {u.limits.map(r => {
+          const w = WIN[r.kind]
+          const reset = r.resetsAt ? Date.parse(r.resetsAt) : NaN
+          const rest = Number.isFinite(reset) ? reset - now : NaN
+          const passed = w && Number.isFinite(rest) ? Math.round(Math.min(100, Math.max(0, (1 - rest / w.span) * 100))) : NaN
+          const proj = projection(r.pct, passed)
+          const over = proj !== null && proj > 100
+          return (
+            <Box key={'u-' + r.kind} width="100%" flexDirection="column">
+              <Text size="caption">
+                <Text weight="semibold">{w?.name ?? r.kind} </Text>
+                <Text>{`${r.pct}%`}</Text>
+                <Text dimColor>{`${Number.isFinite(passed) ? `（経過 ${passed}%）` : ''}${Number.isFinite(rest) ? `・あと ${left(rest)}` : ''}`}</Text>
+                {proj !== null && <Text color={over ? '#e06c75' : '#4ec96b'}>{`・見込み ${proj}%`}</Text>}
+              </Text>
+              {/* 枠＝100%。青＝今使った分、うすい色＝見込みまでの残り、太い縦の棒＝見込みの位置 */}
+              <Box key={'bar-' + r.kind} width="100%">
+                {Svg ? (
+                  <Svg source={meterSvg(r.pct, passed, proj, svgW)} width={svgW} height={12} alt={`${w?.name ?? r.kind} ${r.pct}%`} />
+                ) : (
+                  <Progress label={w?.name ?? r.kind} value={Math.min(100, r.pct)} max={100} color="#4a90d9" />
+                )}
+              </Box>
+            </Box>
+          )
+        })}
+        {u.ctxWindow > 0 && (
+          <Box key="u-ctx" width="100%">
+            {Svg ? (
+              <Box flexDirection="column">
+                <Text size="caption"><Text weight="semibold">文脈 </Text><Text>{`${u.ctx}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`}</Text></Text>
+                <Svg source={meterSvg(u.ctx, NaN, null, svgW)} width={svgW} height={12} alt={`文脈 ${u.ctx}%`} />
+              </Box>
+            ) : (
+              <Progress label="文脈" value={u.ctx} max={100} valueText={`${u.ctx}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`} color="#4a90d9" />
+            )}
+          </Box>
+        )}
+      </Box>
+    )
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Text weight="semibold" size="body">使用量</Text>
+        {usageBox}
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center">
+          <Text weight="semibold" size="body">タスク</Text>
+          <Box flexDirection="row" gap={1}>
+            <Button key="pri-btn" onPress={() => update($, showPri, v => !v)}>{isPri ? '優先度 ✓' : '優先度'}</Button>
+            <Button key="pct-btn" onPress={() => update($, showPct, v => !v)}>{isPct ? '進捗率 ✓' : '進捗率'}</Button>
+            <Button key="note-btn" onPress={() => update($, open, v => !v)}>{showNote ? '理由 ✓' : '理由'}</Button>
+            <Button key="hide-btn" onPress={() => toggleHide($)}>{isHide ? '完了自動削除 ✓' : '完了自動削除'}</Button>
+            <Button key="band-btn" onPress={() => update($, band, v => !v)}>{isBand ? '入力欄の上 ✓' : '入力欄の上'}</Button>
+          </Box>
+        </Box>
+        {pills}
+        {b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>}
+        {list}
+        <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分で消える` : '完了は「見た」を押すまで残す'}</Text>
+      </Box>
+    )
+  })
+  // 入力欄の上の 1 行：件数を押すと、その状態の作業が下に並ぶ。作業を押すと入力欄に入る
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || !(await read($, band))) return next(e)
+    const b = await read($, board)
+    const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen))
+    if (shown.length === 0) return next(e)
+    const isOpen = await read($, bandOpen)
+    const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
+    const { Box, Text, Button } = $.ui.resolve(e)
+    const groups = (['doing', 'check', 'hold', 'todo', 'done'] as TaskStatus[])
+      .map(s => ({ s, list: shown.filter(t => t.status === s) }))
+      .filter(g => g.list.length > 0)
+    return (
+      <Box flexDirection="column">
+        <Box flexDirection="row" gap={2}>
+          <Box key="band-head">
+            <Button key="band-toggle" plain hover={{ underline: true }} onPress={() => update($, bandOpen, v => !v)}>
+              <Text weight="semibold" size="footnote">{isOpen ? 'タスク ▾' : 'タスク ▸'}</Text>
+            </Button>
+          </Box>
+          {(['doing', 'check', 'hold', 'todo'] as TaskStatus[]).map(st => (
+            <Text key={'c-' + st} size="footnote">
+              <Text color={COLOR[st]} weight="bold">{String(cnt(st))}</Text>
+              <Text dimColor> {LABEL[st]}</Text>
+            </Text>
+          ))}
+          <Text key="c-rest" size="footnote">
+            <Text color="#4a90d9" weight="bold">{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
+            <Text dimColor> 残り</Text>
+          </Text>
+        </Box>
+        {isOpen &&
+          groups.map((g, i) => (
+            <Box key={'gw-' + g.s} flexDirection="column">
+            <Text key={'sep-' + g.s} dimColor size="footnote" wrap="clip">{'─'.repeat(200)}</Text>
+            <Box key={'g-' + g.s} flexDirection="row" gap={1}>
+              <Box key={'gh-' + g.s} width={8} flexShrink={0}>
+                <Button key={'ball-' + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s, g.list)}>
+                  <Text size="footnote" color={COLOR[g.s]} weight="semibold">{LABEL[g.s]}</Text>
+                </Button>
+              </Box>
+              <Box key={'gl-' + g.s} flexDirection="row" flexWrap="wrap" flexGrow={1} flexShrink={1} columnGap={1}>
+              {g.list.map(t => (
+                <Box key={t.id} width={32} flexShrink={0}>
+                  <Button key={'bq-' + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
+                    <Text size="footnote">
+                      <Text color={COLOR[g.s]}>▎</Text>
+                      <Text dimColor={g.s === 'done'} color={t.active ? COLOR.doing : undefined} weight={t.active ? 'semibold' : undefined}>{t.title}</Text>
+                    </Text>
+                  </Button>
+                </Box>
+              ))}
+              </Box>
+            </Box>
+            </Box>
+          ))}
+      </Box>
+    )
+  })
+}

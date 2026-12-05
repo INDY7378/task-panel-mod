@@ -1,0 +1,5 @@
+{
+  "name": "task-panel-mod",
+  "owner": { "name": "task-panel-mod" },
+  "plugins": [{ "name": "task-panel-mod", "source": "./" }]
+}

@@ -1,0 +1,8 @@
+{
+  "doneHideMinutes": 5,
+  "tasks": [
+    { "id": "a1", "title": "ログイン画面の直し", "status": "doing", "priority": "high", "pct": 60, "active": true, "note": "見た目は済み・動きを確かめ中" },
+    { "id": "a2", "title": "使い方の説明を書く", "status": "hold", "pct": 30, "note": "画面の名前が決まるのを待つ" },
+    { "id": "a3", "title": "設定画面を足す", "status": "todo", "priority": "low", "note": "ログイン画面のあと" }
+  ]
+}
