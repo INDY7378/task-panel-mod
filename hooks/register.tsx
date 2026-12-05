@@ -14,6 +14,13 @@ const EMPTY: Board = { doneHideMinutes: 5, tasks: [] }
 const board = atom({ plugin: 'task-panel-mod', key: 'board' } as const, EMPTY, { shape: 'board-1' })
 const open = atom({ plugin: 'task-panel-mod', key: 'open' } as const, true, { shape: 'open-2' })
 const seen = atom({ plugin: 'task-panel-mod', key: 'seen' } as const, [] as string[], { shape: 'seen-1' })
+const mine = atom({ plugin: 'task-panel-mod', key: 'mine' } as const, false, { shape: 'mine-1' })
+let MY_ID = ''
+// 一覧のファイルがまだ無く、最初の洗い出しも済んでいないとき true（最初に入れた人だけ）
+let NEEDS_INIT = false
+const showOpts = atom({ plugin: 'task-panel-mod', key: 'showOpts' } as const, false, { shape: 'opts-1' })
+const bySession = atom({ plugin: 'task-panel-mod', key: 'bySession' } as const, true, { shape: 'bys-1' })
+const folded = atom({ plugin: 'task-panel-mod', key: 'folded' } as const, [] as string[], { shape: 'fold-1' })
 const autoHide = atom({ plugin: 'task-panel-mod', key: 'autoHide' } as const, false, { shape: 'hide-1' })
 const showPri = atom({ plugin: 'task-panel-mod', key: 'showPri' } as const, true, { shape: 'pri-1' })
 const showPct = atom({ plugin: 'task-panel-mod', key: 'showPct' } as const, true, { shape: 'pct-1' })
@@ -73,8 +80,15 @@ function parse(text: string): Board {
       active: o.active === true,
       pct: Number.isFinite(Number(o.pct)) && o.pct !== undefined && o.pct !== null ? Math.max(0, Math.min(100, Math.round(Number(o.pct)))) : o.status === 'done' ? 100 : 0,
       doneAt: typeof o.doneAt === 'string' ? o.doneAt : undefined,
+      open: typeof o.open === 'string' && /^local_[\w-]+$/.test(o.open) ? o.open : undefined,
+      owner: typeof o.owner === 'string' && o.owner.trim() !== '' ? o.owner.trim() : undefined,
+      sessions: typeof o.session === 'string' ? [o.session] : Array.isArray(o.session) ? o.session.filter((x): x is string => typeof x === 'string') : undefined,
     })
   }
+  // 同じ id の作業が何度書かれていても 1 行だけ出す（あとに書かれた物を使う）
+  const byId = new Map<string, Task>()
+  for (const t of tasks) byId.set(t.id, t)
+  tasks.splice(0, tasks.length, ...byId.values())
   return {
     doneHideMinutes: Number.isFinite(min) && min >= 0 ? min : 5,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
@@ -83,6 +97,9 @@ function parse(text: string): Board {
 }
 
 /** 完了から doneHideMinutes 分たった物は出さない（doneAt が無い完了も出さない） */
+// 上のボタンが入っているときの字の色（目にやさしい水色）
+const ON_COLOR = '#7cc4f0'
+
 const NL = String.fromCharCode(10)
 
 // 入れる所の前に字があり、行の頭でなければ、先に改行を入れる（続けて押しても 1 行ずつ並ぶ）
@@ -92,6 +109,60 @@ async function lead($: EngineInterface): Promise<string> {
     const before = text.slice(0, cursor ?? text.length)
     return before !== '' && !before.endsWith(NL) ? NL : ''
   } catch { return '' }
+}
+
+// いつもの頼み：このセッションでの作業を、一覧のファイルに書いて管理する
+function keepText(): string {
+  return [
+    '# タスク管理（task-panel-mod の mod）',
+    `利用者は作業の一覧（${FILE}。相対の場所なら作業フォルダから）をパネルで見ている。このセッションで利用者に頼まれた作業は、1 回で終わる確認や調べ物（例：PR を見て）も含めて、必ずこの一覧に書いて管理する（あいさつや雑談だけは書かない）。1 回で終わった作業は、done と doneAt を付けて 1 行書けばよい。`,
+    `- 始めるとき：行を足す（id は短く重ならない物、status は doing、owner はこのセッションの名前、session は "${MY_ID}"、pct・priority・title・note も書く）。`,
+    '- 進んだとき・止まったとき：pct と note を直す。利用者の確認・答え待ちなら check、あえて止めるなら hold。終わったら done にし、doneAt に今の時刻（ISO）。',
+    '- 書くときは毎回ファイルを読み直し、自分の行だけを変える（ほかのセッションの行は消さない・変えない）。',
+    '- ほかのセッションから頼まれて動いているときは、頼んだ側が書くので、自分では行を足さない。',
+    '- 形・決まり：title は 15 文字以内、note は「何が済んで、次に何を待つか」を 30 文字くらいで。',
+  ].join(NL)
+}
+
+function firstRunText(): string {
+  return [
+    '# タスク管理の最初の準備（task-panel-mod の mod を入れた直後の、1 回だけの頼み）',
+    `タスク管理のパネルが読む一覧のファイル（${FILE}。相対の場所なら作業フォルダから）が、まだありません。`,
+    '次の返事では、利用者の話に答えたうえで、次のことを行う。',
+    '1. このフォルダの今の作業を洗い出す：git の状態・最近のコミット・TODO や FIXME・README や計画のメモ・この会話で出た話から、やりかけ・やる予定の作業を拾う。',
+    '2. 一覧のファイルを作る。形：{"doneHideMinutes":5,"tasks":[{"id","title","status","priority","pct","note"}]}。status は doing（対応中）・check（利用者の確認待ち）・hold（あえて止めている）・todo（未着手）・done（完了。doneAt に ISO の時刻）。priority は high・mid・low（ふだん mid）。pct は 0〜100。owner には、この作業を受け持つセッションの名前（アプリの左の一覧に出る名前。分からなければ利用者に聞く）を書く。title は 15 文字以内、note は「何が済んで、次に何を待つか」を 30 文字くらいで。',
+    '3. 拾った作業を短く見せ、足りない・ちがう物がないか利用者に聞く。',
+    '4. これから作業の状態が変わるたびに一覧を書きかえる決まりを、CLAUDE.md に足してよいか利用者に聞く（許可があれば足す）。',
+    '一覧のファイルができたら、この頼みは自動で消える。',
+  ].join(NL)
+}
+
+// ボタンの入り切りは $.store に残し、次に開くセッションもその設定で始める（初めの値は最初の 1 回だけ）
+const PREF_ATOMS = { showPri, showPct, note: open, band, mine, bySession, autoHide, showOpts } as const
+type PrefKey = keyof typeof PREF_ATOMS
+
+async function togglePref($: EngineInterface, k: PrefKey): Promise<void> {
+  const v = await update($, PREF_ATOMS[k], x => !x)
+  try {
+    const cur = (await $.store.get('prefs')) as Record<string, boolean> | undefined
+    await $.store.set('prefs', { ...(cur && typeof cur === 'object' ? cur : {}), [k]: v })
+  } catch {}
+  if (k === 'autoHide' || k === 'mine') await load($)
+}
+
+async function loadPrefs($: EngineInterface): Promise<void> {
+  try {
+    const cur = (await $.store.get('prefs')) as Record<string, unknown> | undefined
+    if (!cur || typeof cur !== 'object') return
+    for (const k of Object.keys(PREF_ATOMS) as PrefKey[]) {
+      const v = cur[k]
+      if (typeof v === 'boolean') await update($, PREF_ATOMS[k], () => v)
+    }
+  } catch {}
+}
+
+async function toggleFold($: EngineInterface, o: string): Promise<void> {
+  await update($, folded, v => v.includes(o) ? v.filter(x => x !== o) : [...v, o])
 }
 
 async function toggleHide($: EngineInterface): Promise<void> {
@@ -108,10 +179,11 @@ async function markSeen($: EngineInterface, list: Task[]): Promise<void> {
   await $.store.set('seen', next)
 }
 
-function visible(b: Board, now: number, hide: boolean, seenList: string[] = []): Task[] {
+function visible(b: Board, now: number, hide: boolean, seenList: string[] = [], mineOnly = false): Task[] {
   const seenSet = new Set(seenList)
   const limit = b.doneHideMinutes * 60_000
   return b.tasks
+    .filter(t => !mineOnly || !t.sessions || t.sessions.includes(MY_ID))
     .filter(t => {
       if (t.status !== 'done') return true
       if (!hide) return !seenSet.has(seenKey(t))
@@ -129,11 +201,24 @@ async function load($: EngineInterface): Promise<void> {
   let next: Board
   try {
     next = parse(await $.fs.read(FILE))
+    if (NEEDS_INIT || (await $.store.get('initDone')) !== true) await $.store.set('initDone', true)
+    NEEDS_INIT = false
   } catch {
     next = { ...EMPTY, error: '一覧のファイルを読めません：' + FILE }
+    if (!NEEDS_INIT && (await $.store.get('initDone')) !== true) {
+      // 最初の洗い出しは 1 つのセッションだけが受け持つ（先に手を挙げたセッション）
+      let mineClaim = (await $.store.get('initClaim')) === MY_ID
+      if (!mineClaim) {
+        try { mineClaim = (await $.store.set('initClaim', MY_ID, { ifVersion: 0 })).isSet } catch {}
+      }
+      if (mineClaim) {
+        $.ui.toast('タスク管理：次に話しかけたとき、Claude が最初の作業の洗い出しをします')
+        NEEDS_INIT = true
+      }
+    }
   }
   await update($, board, () => next)
-  const shown = visible(next, await $.clock.now(), await read($, autoHide), await read($, seen))
+  const shown = visible(next, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
   const n = (s: TaskStatus) => shown.filter(t => t.status === s).length
   $.ui.status(`タスク 対応中${n('doing')}・確認待ち${n('check')}・保留${n('hold')}・未着手${n('todo')}`)
 }
@@ -149,8 +234,9 @@ async function ensureOpen($: EngineInterface): Promise<void> {
 
 /** 押した作業を、入力欄のカーソルの所に入れる（送りはしない） */
 async function quote($: EngineInterface, t: Task): Promise<void> {
+  const body = `【${LABEL[t.status]}・優先度${PRI_LABEL[t.priority ?? 'mid']}：${t.title}${t.pct !== undefined ? ` ${t.pct}%` : ''}${t.note ? `（${t.note}）` : ''}】`
   try {
-    await $.prompt.fill({ text: `${await lead($)}【${LABEL[t.status]}・優先度${PRI_LABEL[t.priority ?? 'mid']}：${t.title}${t.pct !== undefined ? ` ${t.pct}%` : ''}${t.note ? `（${t.note}）` : ''}】`, mode: 'insert' })
+    await $.prompt.fill({ text: `${await lead($)}${body}`, mode: 'insert' })
   } catch {}
 }
 
@@ -212,8 +298,17 @@ function projection(pct: number, passed: number): number | null {
 export const register: Register = (on, options) => {
   const f = typeof options?.file === 'string' ? options.file.trim() : ''
   FILE = f !== '' ? f : DEFAULT_FILE
+  // 最初に入れたときだけ：Claude に、作業を洗い出して一覧のファイルを作るよう頼む
+  on('prompt.compose', async ($, e, next) => {
+    const r = await next(e)
+    if (NEEDS_INIT) return { sections: [...r.sections, { id: 'task-panel-mod:first-run', scope: 'session', text: firstRunText() }] }
+    return { sections: [...r.sections, { id: 'task-panel-mod:keep', scope: 'session', text: keepText() }] }
+  })
+
   on('session.start', async ($, e, next) => {
     try { await $.command.register({ name: 'task-panel-mod', description: 'タスクのパネルを開く' }) } catch {}
+    try { MY_ID = await $.session.id() } catch {}
+    await loadPrefs($)
     try { await load($) } catch {}
     await measure($)
     $.clock.every(15_000, () => load($))
@@ -251,15 +346,22 @@ export const register: Register = (on, options) => {
     const showNote = await read($, open)
     const isPri = await read($, showPri)
     const isHide = await read($, autoHide)
+    const isMine = await read($, mine)
     const isPct = await read($, showPct)
     const cols = showNote || isPri || isPct
-    const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen))
+    const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
     // 題の列の幅：今出ている題のうち、いちばん長い物に合わせる（全角は 2 マス）
     const cells = (x: string) => [...x].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1.45 : 0.8), 0)
     const titleW = Math.ceil(Math.max(0, ...shown.map(t => cells(t.title)))) + 2
     const groups = (['doing', 'check', 'hold', 'todo', 'done'] as TaskStatus[])
       .map(s => ({ s, list: shown.filter(t => t.status === s) }))
       .filter(g => g.list.length > 0)
+    // セッション順：上の段のセッションの名前ごとにまとめる（名前の無い作業は「そのほか」）
+    const isBySes = await read($, bySession)
+    const foldList = await read($, folded)
+    const owners: string[] = []
+    for (const t of shown) { const o = t.owner ?? 'そのほか'; if (!owners.includes(o)) owners.push(o) }
+    const sgroups = owners.map(o => ({ o, list: shown.filter(t => (t.owner ?? 'そのほか') === o) }))
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
@@ -282,11 +384,19 @@ export const register: Register = (on, options) => {
     const list = (
       <Box flexDirection="column" gap={1}>
         {shown.length === 0 && <Text dimColor size="footnote">今は作業がありません</Text>}
-        {groups.map(g => (
-          <Box key={g.s} flexDirection="column">
+        {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map(g => (
+          <Box key={g.key} flexDirection="column">
+            {g.s === undefined ? (
             <Box flexDirection="row" gap={1} marginBottom={0}>
-              <Button key={"all-" + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s, g.list)}>
-                <Text color={COLOR[g.s]} size="caption" weight="semibold">{LABEL[g.s]}</Text>
+              <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>
+                <Text weight="semibold" size="caption">{`${foldList.includes(g.o) ? '▸' : '▾'} ${g.o}`}</Text>
+              </Button>
+              <Text dimColor size="caption">{g.n}</Text>
+            </Box>
+            ) : (
+            <Box flexDirection="row" gap={1} marginBottom={0}>
+              <Button key={"all-" + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s!, g.list)}>
+                <Text color={COLOR[g.s!]} size="caption" weight="semibold">{LABEL[g.s!]}</Text>
               </Button>
               <Text dimColor size="caption">{g.list.length}</Text>
               {g.s === 'done' && !isHide && (
@@ -297,20 +407,25 @@ export const register: Register = (on, options) => {
                 </Box>
               )}
             </Box>
-            {g.list.map(t => (
-              <Box key={t.id} flexDirection="row" gap={0}>
+            )}
+            {g.list.map((t, i) => (
+              <Box key={t.id} flexDirection="column">
+              {g.s === undefined && (i === 0 || g.list[i - 1]?.status !== t.status) && (
+                <Text color={COLOR[t.status]} size="caption">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
+              )}
+              <Box flexDirection="row" gap={0}>
                 <Box width={cols ? titleW + 5 : undefined} flexGrow={cols ? 0 : 1} flexShrink={0}>
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
-                      <Text color={COLOR[g.s]}>▎</Text>
-                      <Text dimColor={g.s === 'done'} color={t.active ? COLOR.doing : undefined} weight={t.active ? 'semibold' : undefined}>{t.title}</Text>
+                      <Text color={COLOR[t.status]}>▎</Text>
+                      <Text dimColor={t.status === 'done'} color={t.active ? COLOR.doing : undefined} weight={t.active ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
                 </Box>
                 {(isPri || isPct) && <Text dimColor>│ </Text>}
                 {isPri && (
                   <Box width={3} flexShrink={0}>
-                    <Text color={PRI_COLOR[t.priority ?? 'mid']} weight="semibold" dimColor={g.s === 'done'}>{PRI_LABEL[t.priority ?? 'mid']}</Text>
+                    <Text color={PRI_COLOR[t.priority ?? 'mid']} weight="semibold" dimColor={t.status === 'done'}>{PRI_LABEL[t.priority ?? 'mid']}</Text>
                   </Box>
                 )}
                 {isPct && (
@@ -327,6 +442,7 @@ export const register: Register = (on, options) => {
                   </Box>
                 )}
               </Box>
+              </Box>
             ))}
           </Box>
         ))}
@@ -334,6 +450,7 @@ export const register: Register = (on, options) => {
     )
 
     const isBand = await read($, band)
+    const isOpts = await read($, showOpts)
     const u = await read($, usage)
     const now = await $.clock.now()
     const usageBox = (
@@ -385,13 +502,20 @@ export const register: Register = (on, options) => {
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
           <Text weight="semibold" size="body">タスク</Text>
           <Box flexDirection="row" gap={1}>
-            <Button key="pri-btn" onPress={() => update($, showPri, v => !v)}>{isPri ? '優先度 ✓' : '優先度'}</Button>
-            <Button key="pct-btn" onPress={() => update($, showPct, v => !v)}>{isPct ? '進捗率 ✓' : '進捗率'}</Button>
-            <Button key="note-btn" onPress={() => update($, open, v => !v)}>{showNote ? '理由 ✓' : '理由'}</Button>
-            <Button key="hide-btn" onPress={() => toggleHide($)}>{isHide ? '完了自動削除 ✓' : '完了自動削除'}</Button>
-            <Button key="band-btn" onPress={() => update($, band, v => !v)}>{isBand ? '入力欄の上 ✓' : '入力欄の上'}</Button>
+            <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? 'ボタン表示 ▴' : 'ボタン表示 ▾'}</Text></Button>
           </Box>
         </Box>
+        {isOpts && (
+          <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-end">
+              <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
+              <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
+              <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>理由</Text></Button>
+              <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了自動削除</Text></Button>
+              <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション順</Text></Button>
+              <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>この窓だけ</Text></Button>
+              <Button key="band-btn" variant="secondary" onPress={() => togglePref($, 'band')}><Text color={isBand ? ON_COLOR : undefined} dimColor={!isBand} weight={isBand ? 'semibold' : undefined}>入力欄の上</Text></Button>
+          </Box>
+        )}
         {pills}
         {b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>}
         {list}
@@ -403,7 +527,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey || !(await read($, band))) return next(e)
     const b = await read($, board)
-    const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen))
+    const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
     if (shown.length === 0) return next(e)
     const isOpen = await read($, bandOpen)
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
