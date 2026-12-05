@@ -313,11 +313,12 @@ function projection(pct: number, passed: number): number | null {
 export const register: Register = (on, options) => {
   const f = typeof options?.file === 'string' ? options.file.trim() : ''
   FILE = f !== '' ? f : DEFAULT_FILE
-  // 最初に入れたときだけ：Claude に、作業を洗い出して一覧のファイルを作るよう頼む
-  on('prompt.compose', async ($, e, next) => {
-    const r = await next(e)
-    if (NEEDS_INIT) return { sections: [...r.sections, { id: 'task-panel-mod:first-run', scope: 'session', text: firstRunText() }] }
-    return { sections: [...r.sections, { id: 'task-panel-mod:keep', scope: 'session', text: keepText() }] }
+  // 利用者が送るたびに、見えない添え書きで頼みを渡す（最初だけは洗い出しの頼み、ふだんは一覧に書く頼み）
+  // システムプロンプトは既にある会話では作り直されないため、送るたびに付ける形にしている
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command) return next(e)
+    const note = NEEDS_INIT ? firstRunText() : keepText()
+    return next({ ...e, context: [...(e.context ?? []), note] })
   })
 
   on('session.start', async ($, e, next) => {
