@@ -252,12 +252,21 @@ function visible(b: Board, now: number, hide: boolean, seenList: string[] = [], 
 const ACT_PREFIX = 'act:'
 const NAME_PREFIX = 'name:'
 const ACT_EVERY = 20_000
-const LIVE_MS = 120_000 // これ以内に動いていれば「動いている」
+const LIVE_MS = 60_000 // これ以内に動いていれば「動いている」（動いている間は 15 秒ごとに印を付けるので、止まれば 1 分ほどで分かる。12-06 利用者「リアルタイムで」）
 const MANUAL_MS = 600_000 // 手で書いた active も、係がこれ以上止まっていれば黄色にしない
 const STALE_MS = 30 * 60_000 // 対応中のまま、これ以上書きかわらなければ、くすませる
 const FORGET_MS = 86_400_000 // 1 日動いていない記録は消す
 let lastTouch = 0
 
+/**
+ * 裏の作業を待っている間か（2026-12-06 利用者「係は止まっている、は合ってるの？」）：
+ * 係が全部のテストなどを裏で回して終わりを待つ間は、道具を使わないので「動いた印」が付かず、見張りが「止まっている」と誤って出した。
+ * ターンの終わり（Stop）に、裏で動いている作業があれば、その間は 15 秒ごとに「動いた印」を付ける。次のターンの終わりで消える。長くても 3 時間まで
+ */
+let bgUntil = 0
+/** セッションが今動いているか（session.state の busy）。長い道具の 1 回の間も、道具の印が付かないため */
+let busy = false
+const BG_MAX_MS = 3 * 60 * 60_000
 async function touch($: EngineInterface): Promise<void> {
   if (MY_ID === '') return
   try {
@@ -336,6 +345,58 @@ function isStale(t: Task, b: Board, now: number): boolean {
   return t.status === 'doing' && at !== undefined && now - at > STALE_MS
 }
 /** 担当の見出し：行の session からセッションの今の名前を引く。分からなければ owner の文字 */
+// ── 一覧の見張り：直すべき行を見つける（15 秒ごとに読んだ一覧をそのまま使い、新しく読みこまない） ──
+// 確認待ち（check）は利用者が見る・決める・答える物だけ。係や自分の作業に読める理由は引っかける
+const WORK_NOTE = /係が|係の|係に|調べ中|調べている|作っている|作成中|直している|直し中|あとに回す|進めている|実装中|書いている|待ち合わせ中/
+const normTitle = (x: string) => x.toLowerCase().replace(/[\s　・、。,.:：「」『』（）()【】\-〜~!！?？]/g, '')
+function nearlySame(a: string, b: string): boolean {
+  const x = normTitle(a), y = normTitle(b)
+  if (x === '' || y === '') return false
+  // 数字がちがえば別の題（例：5200へ と 5180へ）
+  if ((x.match(/\d+/g) ?? []).join(',') !== (y.match(/\d+/g) ?? []).join(',')) return false
+  if (x === y) return true
+  if (Math.min(x.length, y.length) < 6 || Math.abs(x.length - y.length) > 2) return false
+  // 字の差が 2 つまでなら「ほとんど同じ」
+  const p = [...x], q = [...y]
+  let prev = Array.from({ length: q.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= p.length; i++) {
+    const cur = [i]
+    for (let j = 1; j <= q.length; j++) cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (p[i - 1] === q[j - 1] ? 0 : 1))
+    prev = cur
+  }
+  return prev[q.length]! <= 2
+}
+/** 行ごとの「直すべき理由」。done の行は見ない */
+export function problems(b: Board, now: number): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const add = (id: string, why: string) => { const l = out.get(id) ?? []; if (!l.includes(why)) l.push(why); out.set(id, l) }
+  const live = b.tasks.filter(t => t.status !== 'done')
+  for (const t of live) {
+    // 番待ち（ブラウザの番待ちなど）は対応中のまま置く決まり（2026-12-06）。note に「待ち」があれば見ない
+    if (t.status === 'doing' && b.act !== undefined && !isLive(t, b, now) && !/待ち/.test(t.note ?? '')) {
+      if (t.workers && t.workers.length > 0) add(t.id, '係は止まっている：係が動いていない（まだ動くなら note に何を待つかを書く）')
+      else add(t.id, '止まっている対応中：動いた印が無い（まだ動くなら note に何を待つかを書く）')
+    }
+    if (t.status === 'check' && t.note && WORK_NOTE.test(t.note)) add(t.id, '確認待ちは利用者が見る・決める・答える物だけ（係や自分の作業なら対応中・未着手へ）')
+  }
+  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+    const a = live[i]!, c = live[j]!
+    if (nearlySame(a.title, c.title)) { add(a.id, '同じ題の行がある：1 行にまとめる'); add(c.id, '同じ題の行がある：1 行にまとめる') }
+  }
+  return out
+}
+const isMineRow = (t: Task) => MY_ID !== '' && [...(t.sessions ?? []), ...(t.workers ?? [])].some(id => id.replace(/^local_/, '') === MY_ID)
+/** 添え書きに足す「直すべき行」：このセッションの行だけ。無ければ空 */
+function fixText(b: Board, now: number): string {
+  const probs = problems(b, now)
+  const lines: string[] = []
+  for (const t of b.tasks) {
+    const why = probs.get(t.id)
+    if (why && isMineRow(t)) lines.push(`- ${t.id}「${t.title}」（${LABEL[t.status]}）：${why.join('／')}`)
+  }
+  return lines.length === 0 ? '' : ['', '## 一覧の見張り：直すべき行（このセッションの行。作業の前に直す）', ...lines.slice(0, 10)].join(NL)
+}
+
 function ownerOf(t: Task, b: Board): string {
   for (const id of t.sessions ?? []) { const n = b.names?.[id.replace(/^local_/, "")]; if (n) return n }
   return t.owner ?? 'そのほか'
@@ -470,7 +531,7 @@ export const register: Register = (on, options) => {
   // システムプロンプトは既にある会話では作り直されないため、送るたびに付ける形にしている
   on('prompt.submit', async ($, e, next) => {
     if (e.command) return next(e)
-    const note = NEEDS_INIT ? firstRunText() : keepText()
+    const note = NEEDS_INIT ? firstRunText() : keepText() + fixText(await read($, board), await $.clock.now())
     return next({ ...e, context: [...(e.context ?? []), note] })
   })
 
@@ -480,7 +541,12 @@ export const register: Register = (on, options) => {
     await loadPrefs($)
     try { await load($) } catch {}
     await measure($)
-    $.clock.every(15_000, () => load($))
+    $.clock.every(15_000, async () => {
+      // （裏の作業の 期限は 共有の 記録に 置く：プラグインを 読み直しても 消えない）
+      if (bgUntil === 0 && MY_ID !== '') bgUntil = Number((await $.store.get('bg:' + MY_ID).catch(() => 0)) ?? 0) || 0
+      if (busy || (bgUntil > 0 && (await $.clock.now()) < bgUntil)) await touch($)
+      await load($)
+    })
     await ensureOpen($)
     return next(e)
   })
@@ -494,6 +560,21 @@ export const register: Register = (on, options) => {
   on('classic.UserPromptSubmit', async ($, e, next) => {
     void touch($)
     await saveName($, e.session_title)
+    return next(e)
+  })
+  // 動いている・待っている・止まっているの 切りかわり：動き出したら すぐ 印を 付ける
+  on('session.state', async ($, e, next) => {
+    busy = e.status === 'busy'
+    if (busy) void touch($)
+    return next(e)
+  })
+  // ターンの終わり：裏で動いている作業（テスト・係など）があれば、それが終わるまで「動いている」とみなす
+  on('classic.Stop', async ($, e, next) => {
+    const bg = (e.background_tasks ?? []).filter(t => /run|pend/i.test(t.status))
+    bgUntil = bg.length > 0 ? (await $.clock.now()) + BG_MAX_MS : 0
+    if (MY_ID !== '') { try { if (bgUntil > 0) await $.store.set('bg:' + MY_ID, bgUntil); else await $.store.delete('bg:' + MY_ID) } catch {} }
+    if (bgUntil === 0) bgUntil = -1
+    if (bg.length > 0) void touch($)
     return next(e)
   })
   on('classic.SessionStart', async ($, e, next) => {
