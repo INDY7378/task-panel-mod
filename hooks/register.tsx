@@ -193,17 +193,60 @@ async function toggleHide($: EngineInterface): Promise<void> {
     const gone = b.tasks.filter(t => t.status === 'done' && !(t.doneAt && now - Date.parse(t.doneAt) < limit))
     if (gone.length > 0) await markSeen($, gone)
   }
-  await update($, autoHide, v => !v)
+  const hv = await update($, autoHide, v => !v)
+  try {
+    const cur = (await $.store.get('prefs')) as Record<string, boolean> | undefined
+    await $.store.set('prefs', { ...(cur && typeof cur === 'object' ? cur : {}), autoHide: hv })
+  } catch {}
   await load($)
 }
 
 const seenKey = (t: Task) => `${t.id}|${t.doneAt ?? ''}`
 
+// 完了の行をファイルから消す（2026-12-10）：既読を押した行と、完了から DONE_KEEP_DAYS 日たった行。
+// 完了の行はパネルで知らせるためだけの物で、ほかで使わない。ファイルが大きくならないように消す
+// 日数は設定（keepDays）で変えられる。既定は 30 日。完了の行が DONE_MAX の 95% を超えたら、古い物から消す
+let DONE_KEEP_DAYS = 30
+const DONE_MAX = 5000
+async function pruneDone($: EngineInterface, drop: Set<string>): Promise<void> {
+  try {
+    const raw = JSON.parse(String(await $.fs.read(FILE)))
+    const arr: Record<string, unknown>[] | undefined = Array.isArray(raw) ? raw : Array.isArray(raw?.tasks) ? raw.tasks : undefined
+    if (!arr) return
+    const now = await $.clock.now()
+    let keep = arr.filter(r => {
+      if (r?.status !== 'done') return true
+      const key = String(r.id) + '|' + String(r.doneAt ?? '')
+      if (drop.has(key)) return false
+      const t = Date.parse(String(r.doneAt ?? ''))
+      return !(Number.isFinite(t) && now - t > DONE_KEEP_DAYS * 86400000)
+    })
+    // 完了の行が上限の 95% を超えたら、完了した日の古い物から消して 95% にもどす
+    const limit = Math.floor(DONE_MAX * 0.95)
+    const done = keep.filter(r => r?.status === 'done')
+    if (done.length > limit) {
+      const at = (r: Record<string, unknown>) => { const t = Date.parse(String(r.doneAt ?? '')); return Number.isFinite(t) ? t : 0 }
+      const old = new Set([...done].sort((a, b) => at(a) - at(b)).slice(0, done.length - limit))
+      keep = keep.filter(r => !old.has(r))
+    }
+    if (keep.length === arr.length) return
+    const out = Array.isArray(raw) ? keep : { ...raw, tasks: keep }
+    await $.fs.write(FILE, JSON.stringify(out, null, 2))
+  } catch {}
+}
+
 // 「見た」を押すと、今出ている完了を見た印にする（次からは出ない）。印は $.store に残し、窓を開き直しても消えない
 async function markSeen($: EngineInterface, list: Task[]): Promise<void> {
   const keys = list.map(seenKey)
-  const next = await update($, seen, v => [...new Set([...v, ...keys])].slice(-500))
+  // ほかのセッションが付けた印も残すため、$.store の今の値に足す
+  let held: string[] = []
+  try { const v = await $.store.get('seen'); if (Array.isArray(v)) held = v.filter((x): x is string => typeof x === 'string') } catch {}
+  // 今のファイルにある完了の印だけを残す（消えた行の印は捨てる。上限で古い印が押し出されて、また出てくることが無いように）
+  const live = new Set((await read($, board)).tasks.filter(t => t.status === 'done').map(seenKey))
+  for (const k of keys) live.add(k)
+  const next = await update($, seen, v => [...new Set([...held, ...v, ...keys])].filter(k => live.has(k)))
   await $.store.set('seen', next)
+  await pruneDone($, new Set(keys))
 }
 
 function visible(b: Board, now: number, hide: boolean, seenList: string[] = [], mineOnly = false): Task[] {
@@ -378,12 +421,23 @@ function ownerOf(t: Task, b: Board): string {
 }
 
 async function load($: EngineInterface): Promise<void> {
-  if ((await read($, seen)).length === 0) {
+  // 「見た」の印と完了の表示の切りかえは、どのセッションでも同じにする：読み直すたびに $.store から取り直す（2026-12-08）
+  try {
     const stored = await $.store.get('seen')
-    if (Array.isArray(stored) && stored.length > 0) await update($, seen, () => stored.filter((x): x is string => typeof x === 'string'))
-  }
+    if (Array.isArray(stored)) {
+      const list = stored.filter((x): x is string => typeof x === 'string')
+      const cur = await read($, seen)
+      if (list.length !== cur.length || list.some((x, i) => x !== cur[i])) await update($, seen, () => list)
+    }
+    const pr = (await $.store.get('prefs')) as Record<string, unknown> | undefined
+    if (pr && typeof pr === 'object' && typeof pr.autoHide === 'boolean' && pr.autoHide !== (await read($, autoHide))) {
+      const v = pr.autoHide
+      await update($, autoHide, () => v)
+    }
+  } catch {}
   let next: Board
   try {
+    await pruneDone($, new Set())
     next = parse(await $.fs.read(FILE))
     if (NEEDS_INIT || (await $.store.get('initDone')) !== true) await $.store.set('initDone', true)
     NEEDS_INIT = false
@@ -485,6 +539,8 @@ function projection(pct: number, passed: number): number | null {
 export const register: Register = (on, options) => {
   const f = typeof options?.file === 'string' ? options.file.trim() : ''
   FILE = f !== '' ? f : DEFAULT_FILE
+  const kd = Number(options?.keepDays)
+  DONE_KEEP_DAYS = Number.isFinite(kd) && kd > 0 ? kd : 30
   // 利用者が送るたびに、見えない添え書きで頼みを渡す（最初だけは洗い出しの頼み、ふだんは一覧に書く頼み）
   // システムプロンプトは既にある会話では作り直されないため、送るたびに付ける形にしている
   on('prompt.submit', async ($, e, next) => {
