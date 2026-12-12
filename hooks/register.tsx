@@ -489,6 +489,36 @@ async function load($: EngineInterface): Promise<void> {
   $.ui.status(`タスク 対応中${n('doing')}・確認待ち${n('check')}・保留${n('hold')}・未着手${n('todo')}`)
 }
 
+// /task-panel-mod で開くよう頼まれたが、描ける画面が無くて開けなかった印（画面がつながったら開き直す）
+let wantOpen = false
+
+/** パネルを開く。描けたら undefined、描けなければその理由を返す */
+async function openPane($: EngineInterface): Promise<string | undefined> {
+  try {
+    const surfaces = await $.session.surfaces()
+    const opened = await $.ui.open({ id: PANE, title: TITLE })
+    if (!opened.isPlaced) return opened.reason
+    if (surfaces.length === 0) return 'no-surface'
+    return undefined
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
+const TEXT_ROWS = 15
+const TEXT_NOTE = 40
+/** パネルを描けないときに返す、一覧の文字の形（状態ごとの件数と、対応中・確認待ち・保留の行） */
+export function boardText(shown: Task[]): string {
+  const n = (s: TaskStatus) => shown.filter(t => t.status === s).length
+  const head = (['doing', 'check', 'hold', 'todo', 'done'] as const).map(s => `${LABEL[s]} ${n(s)}`).join('・')
+  const rows = shown.filter(t => t.status === 'doing' || t.status === 'check' || t.status === 'hold')
+  const cut = (x: string) => x.length > TEXT_NOTE ? x.slice(0, TEXT_NOTE - 1) + '…' : x
+  const lines = rows.slice(0, TEXT_ROWS).map(t =>
+    `・[${LABEL[t.status]}] ${t.title}${t.pct !== undefined ? ` ${t.pct}%` : ''}${t.note ? `（${cut(t.note)}）` : ''}`)
+  if (rows.length > TEXT_ROWS) lines.push(`ほか ${rows.length - TEXT_ROWS} 件`)
+  return [head, ...lines].join('\n')
+}
+
 async function ensureOpen($: EngineInterface): Promise<void> {
   try {
     const panes = await $.ui.panes()
@@ -658,8 +688,20 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'task-panel-mod' }, async $ => {
     await load($)
-    await $.ui.open({ id: PANE, title: TITLE })
-    return { text: 'タスク管理パネルを表示' }
+    const why = await openPane($)
+    if (why === undefined) return { text: 'タスク管理パネルを表示' }
+    // 描ける画面が無い（リモートコントロールの先など）：開くのを覚えておき、一覧を文字で返す
+    wantOpen = true
+    const b = await read($, board)
+    const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
+    return { text: `タスク管理パネルの表示不可（${why}）\n${boardText(shown)}`, isTextDisplayOnly: true }
+  })
+
+  // 画面がつながったら、開くよう頼まれていたパネルを開き直す
+  on('session.attach', async ($, e, next) => {
+    const r = await next(e)
+    if (wantOpen && (await openPane($)) === undefined) wantOpen = false
+    return r
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
-import { problems } from './register'
+import { problems, boardText } from './register'
 import type { Board } from '../types'
-import type { SessionContextBreakdown } from 'claude-code'
+import type { SessionContextBreakdown, RenderSurface, CommandRunInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
 const PANE = { plugin: 'task-panel-mod', component: 'Pane', requestId: 'task-panel-mod',
   props: { title: 'タスク管理', isFocused: false, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
@@ -28,10 +28,15 @@ const TASKS = JSON.stringify({
   ],
 })
 
-async function start($: Parameters<TestBody>[0], on: Parameters<TestBody>[1]) {
+// リモートコントロールの先から打った形
+const RUN: CommandRunInput = { command: 'task-panel-mod', args: '', origin: { kind: 'bridge' }, presentation: { isFullscreen: false, columns: 80 } }
+type Opened = { isPlaced: true } | { isPlaced: false; reason: string }
+async function start($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], o: { open?: () => Opened; surfaces?: () => RenderSurface[] } = {}) {
   on('clock.every', () => ({ value: undefined }))
   on('clock.now', () => ({ value: Date.now() }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', () => ({ value: o.open ? o.open() : { isPlaced: true } }))
+  on('session.surfaces', () => ({ value: o.surfaces ? o.surfaces() : ['desktop'] }))
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
   on('command.register', () => ({ value: { command: 'task-panel-mod' } }))
   on('fs.read', () => ({ value: TASKS }))
   const kv = new Map<string, unknown>()
@@ -140,4 +145,44 @@ test('見張り：止まった対応中・作業の確認待ち・同じ題を�
   expect(p.has('wait')).toBe(false)
   expect(p.has('n1')).toBe(false)
   expect(p.has('n2')).toBe(false)
+})
+
+test('描ける画面が無いとき、/task-panel-mod は「表示」と言わず、一覧を文字で返し、画面がつながったら開き直す', async ($, on) => {
+  let surfaces: RenderSurface[] = []
+  const opens: number[] = []
+  await start($, on, {
+    surfaces: () => surfaces,
+    open: () => { opens.push(1); return surfaces.length ? { isPlaced: true } : { isPlaced: false, reason: 'no-surface: no surface is attached' } },
+  })
+  const r = await $.command.run(RUN)
+  expect(r.text).not.toContain('パネルを表示')
+  expect(r.text).toContain('表示不可')
+  expect(r.text).toContain('no-surface')
+  expect(r.text).toContain('対応中 1')
+  expect(r.text).toContain('[対応中] ログイン画面の直し')
+  expect(r.text).toContain('[保留] 試験を足す')
+  expect(r.text).not.toContain('説明を書く')
+  expect(r.isTextDisplayOnly).toBe(true)
+  // 画面がつながると開き直す
+  surfaces = ['mobile']
+  const before = opens.length
+  await $.session.attach({ surface: 'mobile', clientId: 'mobile:default' })
+  expect(opens.length).toBe(before + 1)
+  // 描けるときは今までどおり
+  const r2 = await $.command.run(RUN)
+  expect(r2.text).toBe('タスク管理パネルを表示')
+})
+
+test('isPlaced が true でも、画面の一覧が空なら表示不可と返す', async ($, on) => {
+  await start($, on, { surfaces: () => [] })
+  const r = await $.command.run(RUN)
+  expect(r.text).toContain('表示不可（no-surface）')
+})
+
+test('文字の一覧は行に上限がある', () => {
+  const many = Array.from({ length: 20 }, (_, i) => ({ id: `x${i}`, title: `作業${i}`, status: 'doing' as const, note: 'あ'.repeat(60) }))
+  const t = boardText(many)
+  expect(t.split('\n').length).toBe(1 + 15 + 1)
+  expect(t).toContain('ほか 5 件')
+  expect(t).toContain('…')
 })
