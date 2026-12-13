@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { Register, EngineInterface } from 'claude-code'
 
 import type { Board, Task, TaskStatus, Usage, Priority } from '../types'
+import { taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, patchText, workersOf, shouldContinue, guessRow } from './auto'
+import type { Row } from './auto'
 
 // 作業の一覧（Claude が書きかえる JSON）。場所は設定（userConfig の file）で変えられる。
 // 設定が空なら、開いているフォルダの .claude/tasks.json を読む
@@ -54,6 +56,16 @@ async function measure($: EngineInterface): Promise<void> {
       ctxTokens: u.context.tokens ?? 0,
       ctxWindow: u.context.window,
     }))
+  } catch {}
+  await measureLimit($)
+}
+// コンテキストの上限：自動の要約の窓（設定の autoCompactWindow・環境変数 CLAUDE_CODE_AUTO_COMPACT_WINDOW など）。
+// /context と同じ数字を、手元の見積もり（summary：API を使わない）から読む。読めなければモデルの窓のまま
+async function measureLimit($: EngineInterface): Promise<void> {
+  try {
+    const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+    const lim = b?.rawMaxTokens ?? 0
+    if (lim > 0) await update($, usage, v => ({ ...v, ctxLimit: lim }))
   } catch {}
 }
 
@@ -304,22 +316,31 @@ async function saveName($: EngineInterface, title: unknown): Promise<void> {
 }
 
 /** 共有の記録を読む：セッションごとの最後に動いた時刻と名前。古い記録はついでに消す */
-async function readShared($: EngineInterface, now: number): Promise<{ act: Record<string, number>; names: Record<string, string> }> {
+async function readShared($: EngineInterface, now: number): Promise<{ act: Record<string, number>; names: Record<string, string>; bg: Record<string, number>; cur: Record<string, string> }> {
   const act: Record<string, number> = {}
   const names: Record<string, string> = {}
+  const bg: Record<string, number> = {}
+  const cur: Record<string, string> = {}
   try {
     for (const k of await $.store.keys()) {
       if (k.startsWith(ACT_PREFIX)) {
         const v = Number(await $.store.get(k))
         if (!Number.isFinite(v) || now - v > FORGET_MS) { try { await $.store.delete(k); await $.store.delete(NAME_PREFIX + k.slice(ACT_PREFIX.length)) } catch {} }
         else act[k.slice(ACT_PREFIX.length)] = v
+      } else if (k.startsWith('bg:')) {
+        const v = Number(await $.store.get(k))
+        if (Number.isFinite(v) && v > now) bg[k.slice(3)] = v
+        else if (Number.isFinite(v) && now - v > FORGET_MS) { try { await $.store.delete(k) } catch {} }
+      } else if (k.startsWith(CUR_PREFIX)) {
+        const v = await $.store.get(k)
+        if (typeof v === 'string') cur[k.slice(CUR_PREFIX.length)] = v
       } else if (k.startsWith(NAME_PREFIX)) {
         const v = await $.store.get(k)
         if (typeof v === 'string') names[k.slice(NAME_PREFIX.length)] = v
       }
     }
   } catch {}
-  return { act, names }
+  return { act, names, bg, cur }
 }
 
 /** 行の中身が最後に変わった時刻（行に at があればそれ、無ければ中身の変化を見て覚える） */
@@ -349,13 +370,30 @@ async function trackRows($: EngineInterface, tasks: Task[], now: number): Promis
 
 /** 黄色にするか：対応中で、受け持つ係（worker、無ければ session）が今動いていれば */
 const bare = (id: string) => id.replace(/^local_/, '')
-function isLive(t: Task, b: Board, now: number): boolean {
+export function isLive(t: Task, b: Board, now: number): boolean {
   if (t.status !== 'doing') return false
-  const ids = (t.workers && t.workers.length > 0 ? t.workers : t.sessions ?? []).map(bare)
-  const last = Math.max(0, ...ids.map(id => b.act?.[id] ?? 0))
-  if (last > 0 && now - last < LIVE_MS) return true
-  if (t.active) return ids.length === 0 || b.act === undefined || (last > 0 && now - last < MANUAL_MS)
-  return false
+  const ids = rowIds(t)
+  if (ids.length === 0 || b.act === undefined) return t.active === true
+  return litRows(b, now).has(t.id)
+}
+/** 行を受け持つセッション：係（worker）がいれば係だけ、いなければ立てたセッション */
+const rowIds = (t: Task) => (t.workers && t.workers.length > 0 ? t.workers : t.sessions ?? []).map(bare)
+/**
+ * 黄色の行：今ターン中（動いた印が 1 分以内）のセッション 1 つにつき、行は 1 つだけ（2026-12-13 利用者「黄色は今まさに動いている。6 件も同時に動いているわけない」）。
+ * そのセッションの今の行（cur）が受け持ちにあればそれ、無ければ受け持ちのうち最後に書きかわった行
+ */
+export function litRows(b: Board, now: number): Set<string> {
+  const out = new Set<string>()
+  const doing = b.tasks.filter(t => t.status === 'doing')
+  for (const [sid, at] of Object.entries(b.act ?? {})) {
+    if (now - at >= LIVE_MS) continue
+    const mine = doing.filter(t => rowIds(t).includes(sid))
+    if (mine.length === 0) continue
+    const cur = b.cur?.[sid]
+    const pick = mine.find(t => t.id === cur) ?? [...mine].sort((x, y) => (b.rowAt?.[y.id] ?? 0) - (b.rowAt?.[x.id] ?? 0))[0]!
+    out.add(pick.id)
+  }
+  return out
 }
 /** 対応中のまま長く書きかわっていない（黄色の物はくすませない） */
 function isStale(t: Task, b: Board, now: number): boolean {
@@ -391,7 +429,7 @@ export function problems(b: Board, now: number): Map<string, string[]> {
   const live = b.tasks.filter(t => t.status !== 'done')
   for (const t of live) {
     // 番待ち（ブラウザの番待ちなど）は対応中のまま置く決まり（2026-12-06）。note に「待ち」があれば見ない
-    if (t.status === 'doing' && b.act !== undefined && !isLive(t, b, now) && !/待ち/.test(t.note ?? '')) {
+    if (t.status === 'doing' && b.act !== undefined && !isLive(t, b, now) && !rowIds(t).some(id => (b.act?.[id] ?? 0) > now - LIVE_MS || (b.bg?.[id] ?? 0) > now) && !/待ち/.test(t.note ?? '')) {
       if (t.workers && t.workers.length > 0) add(t.id, '係は止まっている：係が動いていない（まだ動くなら note に何を待つかを書く）')
       else add(t.id, '止まっている対応中：動いた印が無い（まだ動くなら note に何を待つかを書く）')
     }
@@ -457,7 +495,7 @@ async function load($: EngineInterface): Promise<void> {
   }
   const nowL = await $.clock.now()
   const shared = await readShared($, nowL)
-  next = { ...next, act: shared.act, names: shared.names, rowAt: await trackRows($, next.tasks, nowL) }
+  next = { ...next, act: shared.act, names: shared.names, bg: shared.bg, cur: shared.cur, rowAt: await trackRows($, next.tasks, nowL) }
   await update($, board, () => next)
   const shown = visible(next, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
   const n = (s: TaskStatus) => shown.filter(t => t.status === s).length
@@ -536,6 +574,94 @@ function projection(pct: number, passed: number): number | null {
   return Number.isFinite(passed) && passed >= 0.1 ? Math.round((pct / passed) * 100) : null
 }
 
+
+// ── 自動で行を動かす（2026-12-13 利用者「完全自動に」） ──
+// 係のセッションのターンの始まり・終わり・コミットで、受け持ちの行を書きかえる。
+// 書くときは毎回読み直し、変える行・欄だけを変え、版（ifVersion）を確かめて書く（同時に書いても壊れない）
+const CUR_PREFIX = 'cur:'
+/** まとめ役（止めずに続けさせない）・続けさせる回数の上限 */
+const BOSS_IDS = ['b532b92d-ade4-47c1-b846-b49c8ec32ff7']
+const KEEP_MAX = 3
+const KEEP_TEXT = '止まらず続けて。残りを最後まで。報告は途中で送ってよい（利用者への質問・答え待ち・全部済みなら、そう書いて終えてよい）'
+/**
+ * ターンを終えようとした係を続けさせるか：受け持つ対応中の行があり、最後の文が「続きがある」言い方の時。
+ * 同じ係で続けさせるのは、利用者や まとめ役から次の文が来るまでに KEEP_MAX 回まで
+ */
+async function keepGoing($: EngineInterface, last: string | undefined): Promise<string | undefined> {
+  if (MY_ID === '' || BOSS_IDS.includes(MY_ID) || !last || !shouldContinue(last)) return undefined
+  const rows = await rowsNow($)
+  if (!rows.some(r => r.status === 'doing' && workersOf(r).includes(MY_ID))) return undefined
+  const key = 'keep:' + MY_ID
+  const n = Number((await $.store.get(key).catch(() => 0)) ?? 0) || 0
+  if (n >= KEEP_MAX) return undefined
+  try { await $.store.set(key, n + 1) } catch { return undefined }
+  return KEEP_TEXT
+}
+/** 今の行が このターンで新しく決まったか（添え書きは その時だけ付ける） */
+let lastNew = false
+async function mutate($: EngineInterface, fn: (r: Row) => Row | undefined): Promise<boolean> {
+  for (let i = 0; i < 5; i++) {
+    try {
+      const st = await $.fs.stat(FILE)
+      const text = String(await $.fs.read(FILE))
+      const out = patchText(text, fn, new Date(await $.clock.now()).toISOString())
+      if (out === undefined) return false
+      if (st.version === undefined) { await $.fs.write(FILE, out); return true }
+      const r = await $.fs.write(FILE, out, { ifVersion: st.version })
+      if (r.isSet) return true
+    } catch {}
+  }
+  return false
+}
+async function rowsNow($: EngineInterface): Promise<Row[]> {
+  try {
+    const raw = JSON.parse(String(await $.fs.read(FILE))) as unknown
+    const arr = Array.isArray(raw) ? raw : (raw as Row)?.tasks
+    return Array.isArray(arr) ? (arr as Row[]) : []
+  } catch { return [] }
+}
+const ownedBy = (r: Row, me: string) => {
+  const s = r.session
+  const list = typeof s === 'string' ? [s] : Array.isArray(s) ? s : []
+  return list.some(x => typeof x === 'string' && x.replace(/^local_/, '') === me)
+}
+/** 言葉で当てる時の候補：まとめ役が立てた行と、自分が係の行（ほかの人の行は選ばない） */
+const guessPool = (rows: Row[]) => rows.filter(r => workersOf(r).includes(MY_ID) || BOSS_IDS.some(b => ownedBy(r, b)))
+/** ターンの始まり：今の行を決め、対応中にする。決めた行の id を返す */
+async function autoStart($: EngineInterface, text: string): Promise<string | undefined> {
+  if (MY_ID === '') return undefined
+  const rows = await rowsNow($)
+  const held = (await $.store.get(CUR_PREFIX + MY_ID).catch(() => undefined)) as string | undefined
+  // 自分が立てた行（session が自分）で、係でもない物は、まとめ役の行なのでさわらない
+  const hints = taskIdsIn(text).filter(id => { const r = rows.find(x => String(x.id) === id); return r !== undefined && (!ownedBy(r, MY_ID) || workersOf(r).includes(MY_ID)) })
+  let id = pickCurrent(rows, MY_ID, hints, typeof held === 'string' ? held : undefined)
+  // 印が無い頼み：まとめ役の行か自分の受け持つ行から、文の言葉で当てる
+  if (id === undefined && hints.length === 0) id = guessRow(guessPool(rows), text)
+  if (id === undefined) return undefined
+  const r = rows.find(x => String(x.id) === id)
+  if (r && ownedBy(r, MY_ID) && !workersOf(r).includes(MY_ID)) return undefined
+  try { await $.store.set(CUR_PREFIX + MY_ID, id) } catch {}
+  lastNew = id !== held
+  const iso = new Date(await $.clock.now()).toISOString()
+  await mutate($, row => String(row.id) === id ? startRow(row, MY_ID, iso) : undefined)
+  return id
+}
+/** コミット：[task:id] の行か、今の行に、コミット番号と要約を入れる */
+async function autoCommit($: EngineInterface, command: string, stdout: string): Promise<void> {
+  const c = parseCommit(stdout)
+  if (!c) return
+  const rows = await rowsNow($)
+  let ids = taskIdsIn(command + NL + stdout).filter(id => rows.some(r => String(r.id) === id))
+  if (ids.length === 0 && MY_ID !== '') {
+    const cur = await $.store.get(CUR_PREFIX + MY_ID).catch(() => undefined)
+    if (typeof cur === 'string') ids = [cur]
+  }
+  if (ids.length === 0) { const g = guessRow(guessPool(rows), c.subject); if (g) ids = [g] }
+  if (ids.length === 0) return
+  const iso = new Date(await $.clock.now()).toISOString()
+  await mutate($, row => ids.includes(String(row.id)) ? commitRow(row, c, iso) : undefined)
+}
+
 export const register: Register = (on, options) => {
   const f = typeof options?.file === 'string' ? options.file.trim() : ''
   FILE = f !== '' ? f : DEFAULT_FILE
@@ -545,7 +671,12 @@ export const register: Register = (on, options) => {
   // システムプロンプトは既にある会話では作り直されないため、送るたびに付ける形にしている
   on('prompt.submit', async ($, e, next) => {
     if (e.command) return next(e)
-    const note = NEEDS_INIT ? firstRunText() : keepText() + fixText(await read($, board), await $.clock.now())
+    let cur: string | undefined
+    try { cur = await autoStart($, e.text) } catch {}
+    if (MY_ID !== '') { try { await $.store.delete('keep:' + MY_ID) } catch {} }
+    const auto = cur && lastNew ? `${NL}- 今の行は ${cur}（終わったら done に。コミットに [task:${cur}]）` : ''
+    const note = NEEDS_INIT ? firstRunText() : keepText() + auto + fixText(await read($, board), await $.clock.now())
+    try { if (cur) await load($) } catch {}
     return next({ ...e, context: [...(e.context ?? []), note] })
   })
 
@@ -555,10 +686,11 @@ export const register: Register = (on, options) => {
     await loadPrefs($)
     try { await load($) } catch {}
     await measure($)
+    $.clock.every(60_000, async () => { await measureLimit($) })
     $.clock.every(15_000, async () => {
       // （裏の作業の 期限は 共有の 記録に 置く：プラグインを 読み直しても 消えない）
       if (bgUntil === 0 && MY_ID !== '') bgUntil = Number((await $.store.get('bg:' + MY_ID).catch(() => 0)) ?? 0) || 0
-      if (busy || (bgUntil > 0 && (await $.clock.now()) < bgUntil)) await touch($)
+      if (busy) await touch($)
       await load($)
     })
     await ensureOpen($)
@@ -568,7 +700,13 @@ export const register: Register = (on, options) => {
   // 動いた印：道具を使うたび（20 秒に 1 回まで）。待たずに先へ流すので、道具の速さは変わらない
   on('tool.call', async ($, e, next) => {
     void touch($)
-    return next(e)
+    if (e.tool !== 'Bash' || !isCommitCmd(String((e as { command?: unknown }).command ?? ''))) return next(e)
+    const ran = await next(e)
+    try {
+      const out = (ran as { result?: { stdout?: unknown }; isError?: boolean })
+      if (out.isError !== true && typeof out.result?.stdout === 'string') { await autoCommit($, String((e as { command?: unknown }).command), out.result.stdout); await load($) }
+    } catch {}
+    return ran
   })
   // セッションの名前：送るたび・始まるときに届く題を覚える（名前を変えたら、次に送ったときに替わる）
   on('classic.UserPromptSubmit', async ($, e, next) => {
@@ -587,8 +725,11 @@ export const register: Register = (on, options) => {
     const bg = (e.background_tasks ?? []).filter(t => /run|pend/i.test(t.status))
     bgUntil = bg.length > 0 ? (await $.clock.now()) + BG_MAX_MS : 0
     if (MY_ID !== '') { try { if (bgUntil > 0) await $.store.set('bg:' + MY_ID, bgUntil); else await $.store.delete('bg:' + MY_ID) } catch {} }
+    // 係が「次に…」と言って止まろうとしたら、止めずに続けさせる（裏の作業を待つ時は続けさせない）
+    if (bg.length === 0) {
+      try { const why = await keepGoing($, e.last_assistant_message); if (why) { const r = await next(e); return { ...r, block: why } } } catch {}
+    }
     if (bgUntil === 0) bgUntil = -1
-    if (bg.length > 0) void touch($)
     return next(e)
   })
   on('classic.SessionStart', async ($, e, next) => {
@@ -597,7 +738,8 @@ export const register: Register = (on, options) => {
   })
 
   on('session.measure', async ($, e, next) => {
-    await update($, usage, () => ({
+    await update($, usage, v => ({
+      ...v,
       limits: e.rateLimits.map(r => ({ kind: r.kind, pct: r.percentUsed, resetsAt: r.resetsAt })),
       ctx: e.context.percent ?? 0,
       ctxTokens: e.context.tokens ?? 0,
@@ -747,6 +889,10 @@ export const register: Register = (on, options) => {
     const isBand = await read($, band)
     const isOpts = await read($, showOpts)
     const u = await read($, usage)
+    // 上限は 自動の要約の窓（なければモデルの窓）。％も その上限に対して出す
+    const lim = u.ctxLimit && u.ctxLimit > 0 ? u.ctxLimit : u.ctxWindow
+    const ctxPct = lim > 0 ? Math.min(100, Math.round((u.ctxTokens / lim) * 100)) : u.ctx
+    const ctxText = `${Math.round(u.ctxTokens / 1000)}k / ${Math.round(lim / 1000)}k`
     const now = await $.clock.now()
     const usageBox = (
       <Box flexDirection="column" gap={1}>
@@ -780,11 +926,11 @@ export const register: Register = (on, options) => {
           <Box key="u-ctx" width="100%">
             {Svg ? (
               <Box flexDirection="column">
-                <Text size="caption"><Text weight="semibold">コンテキスト </Text><Text>{`${u.ctx}%`}</Text><Text dimColor>{`・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`}</Text></Text>
-                <Svg source={meterSvg(u.ctx, NaN, null, svgW)} width={svgW} height={12} alt={`コンテキスト ${u.ctx}%`} />
+                <Text size="caption"><Text weight="semibold">コンテキスト </Text><Text>{`${ctxPct}%`}</Text><Text dimColor>{`・${ctxText}`}</Text></Text>
+                <Svg source={meterSvg(ctxPct, NaN, null, svgW)} width={svgW} height={12} alt={`コンテキスト ${ctxPct}%`} />
               </Box>
             ) : (
-              <Progress label="コンテキスト" value={u.ctx} max={100} valueText={`${u.ctx}%・${Math.round(u.ctxTokens / 1000)}k / ${Math.round(u.ctxWindow / 1000)}k`} color="#4a90d9" />
+              <Progress label="コンテキスト" value={ctxPct} max={100} valueText={`${ctxPct}%・${ctxText}`} color="#4a90d9" />
             )}
           </Box>
         )}
