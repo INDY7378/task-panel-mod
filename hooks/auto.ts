@@ -108,3 +108,29 @@ export function guessRow(rows: Row[], text: string): string | undefined {
   }
   return top >= 2 && !tie ? best : undefined
 }
+
+// ── 一覧の書き忘れの点検（2026-12-18 利用者「タスク管理の監視は常時」） ──
+const ownerIds = (r: Row) => listOf(r.session).map(bare)
+const rowTime = (r: Row) => Math.max(...[r.at, r.updatedAt, r.doneAt].map(v => (typeof v === 'string' ? Date.parse(v) : NaN)).filter(Number.isFinite), -Infinity)
+/** 係への依頼の道具か（始める・送る・サブエージェント） */
+export const isDelegateTool = (tool: string) => /(^|__)start_session$/.test(tool) || tool === 'SendMessage' || tool === 'Agent'
+/** 依頼の相手の名前・id（SendMessage の to、start_session の name・proposal_id） */
+export function delegateTargets(e: Record<string, unknown>): string[] {
+  return ['to', 'name', 'proposal_id'].map(k => e[k]).filter((x): x is string => typeof x === 'string' && x !== '').map(bare)
+}
+/**
+ * 依頼のあと、一覧に その係の行が見当たらないか。
+ * 見当たる＝自分の行（session が自分）で、worker に相手がいる行か、この数分（recentMs）に書きかえた行がある
+ */
+export function missingDelegateRow(rows: Row[], me: string, targets: string[], now: number, recentMs = 5 * 60_000): boolean {
+  const mine = rows.filter(r => ownerIds(r).includes(bare(me)))
+  if (mine.some(r => targets.length > 0 && workersOf(r).some(w => targets.includes(w)))) return false
+  return !mine.some(r => now - rowTime(r) <= recentMs)
+}
+/** ペイントの答え・ほかのセッションの報告の通知を受けた番か */
+export const isReportTurn = (text: string) => /<side-sessions-event|<task-notification|marks\.json|_shots[\\/]_kei/.test(text)
+/** 自分の行（session か worker が自分）の中身の印：ターンの前後で比べる */
+export function mySig(rows: Row[], me: string): string {
+  const m = bare(me)
+  return JSON.stringify(rows.filter(r => ownerIds(r).includes(m) || workersOf(r).includes(m)).map(r => [r.id, r.status, r.pct, r.note, r.at, r.updatedAt, r.worker]))
+}

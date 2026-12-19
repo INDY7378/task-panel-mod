@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { shouldContinue, taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, patchText, guessRow } from './auto'
+import { shouldContinue, taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, patchText, guessRow, isDelegateTool, delegateTargets, missingDelegateRow, isReportTurn, mySig } from './auto'
 import { litRows } from './register'
 import type { Board } from '../types'
 
@@ -141,4 +141,62 @@ test('印が無い時は題の言葉で行を当てる', async () => {
   expect(guessRow(rows, '全ボスの技に題材の音を付ける')).toBe('se')
   expect(guessRow(rows, '特殊個体の写真')).toBe(undefined)
   expect(guessRow(rows, 'まったく関係のない話')).toBe(undefined)
+})
+
+test('書き忘れの点検：係への依頼と報告の番', async () => {
+  expect(isDelegateTool('mcp__ccd_session__start_session')).toBe(true)
+  expect(isDelegateTool('SendMessage')).toBe(true)
+  expect(isDelegateTool('Agent')).toBe(true)
+  expect(isDelegateTool('Bash')).toBe(false)
+  expect(delegateTargets({ to: 'local_w1', message: 'x' }).join(',')).toBe('w1')
+  const now = Date.parse('2026-12-18T10:00:00Z')
+  const rows = [
+    { id: 'a', session: ME, worker: ['local_w1'], at: '2026-12-18T08:00:00Z' },
+    { id: 'b', session: 'other', worker: ['w2'], at: '2026-12-18T09:59:00Z' },
+  ]
+  expect(missingDelegateRow(rows, ME, ['w1'], now)).toBe(false)
+  expect(missingDelegateRow(rows, ME, ['w2'], now)).toBe(true)
+  expect(missingDelegateRow([...rows, { id: 'c', session: ME, at: '2026-12-18T09:58:00Z' }], ME, ['w2'], now)).toBe(false)
+  expect(missingDelegateRow([], ME, [], now)).toBe(true)
+  expect(isReportTurn('<side-sessions-event>係の報告</side-sessions-event>')).toBe(true)
+  expect(isReportTurn('_shots\\_kei\\marks.json に新しい印')).toBe(true)
+  expect(isReportTurn('ふつうの頼み')).toBe(false)
+  expect(mySig(rows, ME)).not.toBe(mySig([{ ...rows[0]!, note: '新' }, rows[1]!], ME))
+  expect(mySig(rows, ME)).toBe(mySig([rows[0]!, { ...rows[1]!, note: '他の行' }], ME))
+})
+
+test('通し：依頼で行が無いと添え、報告の番で行が変わらないと止める', async ($, on) => {
+  let file = JSON.stringify({ tasks: [{ id: 'x', title: '他', status: 'doing', session: 'other', at: '2026-12-18T09:59:00Z' }] })
+  const kv = new Map<string, unknown>()
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: Date.parse('2026-12-18T10:00:00Z') }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'task-panel-mod' } }))
+  on('session.id', () => ({ value: ME }))
+  on('store.get', (_, e) => ({ value: kv.get(e.key) }))
+  on('store.set', (_, e) => { kv.set(e.key, e.value); return { value: { isSet: true, version: 1 } } })
+  on('store.delete', (_, e) => { kv.delete(e.key); return { value: undefined } })
+  on('store.keys', () => ({ value: [...kv.keys()] }))
+  on('fs.read', () => ({ value: file }))
+  on('fs.stat', () => ({ value: { version: 1, size: file.length } as never }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('tool.call', () => ({ result: { ok: true } }) as never)
+  on('classic.Stop', () => ({}))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const r1 = await $.tool.call({ tool: 'SendMessage', to: 'local_w1', message: 'お願い' } as never) as { context?: readonly string[] }
+  expect((r1.context ?? []).join('')).toMatch(/係の行が見当たらない/)
+  file = JSON.stringify({ tasks: [{ id: 'y', title: '係', status: 'doing', session: ME, worker: ['local_w1'], at: '2026-12-18T08:00:00Z' }] })
+  const r2 = await $.tool.call({ tool: 'SendMessage', to: 'local_w1', message: 'お願い' } as never) as { context?: readonly string[] }
+  expect((r2.context ?? []).join('')).toBe('')
+  const stop = () => $.classic.Stop({ stop_hook_active: false, last_assistant_message: '伝えました。', background_tasks: [] } as never)
+  await $.prompt.submit({ text: '<side-sessions-event>係 w1 の報告</side-sessions-event>', wait: false } as never)
+  expect(typeof (await stop()).block).toBe('string')
+  expect((await stop()).block).toBe(undefined)
+  await $.prompt.submit({ text: '<side-sessions-event>係 w1 の報告</side-sessions-event>', wait: false } as never)
+  file = JSON.stringify({ tasks: [{ id: 'y', title: '係', status: 'check', session: ME, worker: ['local_w1'], note: '報告済み・利用者の答え待ち', at: '2026-12-18T10:00:00Z' }] })
+  expect((await stop()).block).toBe(undefined)
+  await $.prompt.submit({ text: 'ふつうの頼み', wait: false } as never)
+  expect((await stop()).block).toBe(undefined)
 })

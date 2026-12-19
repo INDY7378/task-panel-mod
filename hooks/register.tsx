@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register, EngineInterface } from 'claude-code'
 
 import type { Board, Task, TaskStatus, Usage, Priority } from '../types'
-import { taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, patchText, workersOf, shouldContinue, guessRow } from './auto'
+import { taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, patchText, workersOf, shouldContinue, guessRow, isDelegateTool, delegateTargets, missingDelegateRow, isReportTurn, mySig } from './auto'
 import type { Row } from './auto'
 
 // 作業の一覧（Claude が書きかえる JSON）。場所は設定（userConfig の file）で変えられる。
@@ -597,6 +597,11 @@ async function keepGoing($: EngineInterface, last: string | undefined): Promise<
   try { await $.store.set(key, n + 1) } catch { return undefined }
   return KEEP_TEXT
 }
+/** 書き忘れの点検の文（2026-12-18） */
+const DELEGATE_TEXT = 'タスク管理：係に頼んだのに、一覧（自分の session の行）に その係の行が見当たらない。行を足すか、頼んだ行の worker に係の id（local_…）を足し、note を最新に'
+const REPORT_TEXT = 'タスク管理：報告・ペイントの答えを受けたのに、自分の行が書きかわっていない。終える前に、関係する行の status・pct・note（何が済んで、次に何を待つか）を最新に'
+/** 報告を受けた番の、始まりの自分の行の印（無ければ点検しない） */
+let reportSig: string | undefined
 /** 今の行が このターンで新しく決まったか（添え書きは その時だけ付ける） */
 let lastNew = false
 async function mutate($: EngineInterface, fn: (r: Row) => Row | undefined): Promise<boolean> {
@@ -674,6 +679,9 @@ export const register: Register = (on, options) => {
     let cur: string | undefined
     try { cur = await autoStart($, e.text) } catch {}
     if (MY_ID !== '') { try { await $.store.delete('keep:' + MY_ID) } catch {} }
+    // 報告・ペイントの答えを受けた番：自分の行の今の中身を覚え、終わりに比べる
+    reportSig = undefined
+    if (MY_ID !== '' && isReportTurn(e.text)) { try { reportSig = mySig(await rowsNow($), MY_ID) } catch {} }
     const auto = cur && lastNew ? `${NL}- 今の行は ${cur}（終わったら done に。コミットに [task:${cur}]）` : ''
     const note = NEEDS_INIT ? firstRunText() : keepText() + auto + fixText(await read($, board), await $.clock.now())
     try { if (cur) await load($) } catch {}
@@ -700,6 +708,16 @@ export const register: Register = (on, options) => {
   // 動いた印：道具を使うたび（20 秒に 1 回まで）。待たずに先へ流すので、道具の速さは変わらない
   on('tool.call', async ($, e, next) => {
     void touch($)
+    // 係への依頼（start_session・SendMessage・Agent）：一覧に その係の行が無ければ、書くよう添える（止めない）
+    if (isDelegateTool(e.tool) && MY_ID !== '') {
+      const ran = await next(e)
+      try {
+        if (missingDelegateRow(await rowsNow($), MY_ID, delegateTargets(e as unknown as Record<string, unknown>), await $.clock.now()) && !('deny' in ran && ran.deny)) {
+          return { ...ran, context: [...(('context' in ran && ran.context) || []), DELEGATE_TEXT] } as typeof ran
+        }
+      } catch {}
+      return ran
+    }
     if (e.tool !== 'Bash' || !isCommitCmd(String((e as { command?: unknown }).command ?? ''))) return next(e)
     const ran = await next(e)
     try {
@@ -726,6 +744,12 @@ export const register: Register = (on, options) => {
     bgUntil = bg.length > 0 ? (await $.clock.now()) + BG_MAX_MS : 0
     if (MY_ID !== '') { try { if (bgUntil > 0) await $.store.set('bg:' + MY_ID, bgUntil); else await $.store.delete('bg:' + MY_ID) } catch {} }
     // 係が「次に…」と言って止まろうとしたら、止めずに続けさせる（裏の作業を待つ時は続けさせない）
+    // 報告を受けた番で、自分の行が 1 つも書きかわっていなければ、終わる前に一言を最新にさせる（1 回だけ）
+    if (reportSig !== undefined && MY_ID !== '') {
+      const before = reportSig
+      reportSig = undefined
+      try { if (mySig(await rowsNow($), MY_ID) === before) { const r = await next(e); return { ...r, block: REPORT_TEXT } } } catch {}
+    }
     if (bg.length === 0) {
       try { const why = await keepGoing($, e.last_assistant_message); if (why) { const r = await next(e); return { ...r, block: why } } } catch {}
     }
@@ -908,7 +932,7 @@ export const register: Register = (on, options) => {
               <Text size="caption">
                 <Text weight="semibold">{w?.name ?? r.kind} </Text>
                 <Text>{`${r.pct}%`}</Text>
-                <Text dimColor>{`${Number.isFinite(passed) ? `（経過 ${passed}%）` : ''}${Number.isFinite(rest) ? `・あと ${left(rest)}` : ''}`}</Text>
+                <Text dimColor>{`${Number.isFinite(rest) ? `・あと ${left(rest)}` : ''}`}</Text>
                 {proj !== null && <Text color={over ? '#e06c75' : '#4ec96b'}>{`・見込み ${proj}%`}</Text>}
               </Text>
               {/* 枠＝100%。青＝今使った分、うすい色＝見込みまでの残り、太い縦の棒＝見込みの位置 */}
