@@ -1,0 +1,110 @@
+// ── 一覧の行を自動で動かす（AI が書き忘れても動く） ──
+// ここは中身だけ（ファイルや $ にさわらない）。検査で確かめやすいように、純な関数だけを置く。
+
+export type Row = Record<string, unknown>
+
+/** 行 id の印：[task:abc] の形。文の中の物を全部拾う */
+export function taskIdsIn(text: string): string[] {
+  const out: string[] = []
+  for (const m of text.matchAll(/\[task:([\w.\-]+)\]/g)) if (m[1] && !out.includes(m[1])) out.push(m[1])
+  return out
+}
+
+const bare = (id: string) => id.replace(/^local_/, '')
+const listOf = (v: unknown): string[] => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+export const workersOf = (r: Row) => listOf(r.worker).map(bare)
+const open = (r: Row) => r.status !== 'done'
+
+/**
+ * このセッションが「今」受け持つ行を決める。
+ * 1. 印（[task:id]）で名指しされた行（終わっていない物）
+ * 2. 前のターンから覚えている行
+ * 3. worker に自分がいる、終わっていない・保留でない行が 1 つだけならそれ（2 つ以上なら対応中の 1 つ）
+ */
+export function pickCurrent(rows: Row[], me: string, hints: string[], held?: string): string | undefined {
+  const byId = new Map(rows.map(r => [String(r.id), r]))
+  for (const h of hints) { const r = byId.get(h); if (r && open(r)) return h }
+  if (held) { const r = byId.get(held); if (r && open(r) && r.status !== 'hold') return held }
+  const mine = rows.filter(r => open(r) && r.status !== 'hold' && workersOf(r).includes(bare(me)))
+  if (mine.length === 1) return String(mine[0]!.id)
+  const doing = mine.filter(r => r.status === 'doing')
+  return doing.length === 1 ? String(doing[0]!.id) : undefined
+}
+
+/** ターンの始まり：未着手なら対応中へ（確認待ち・保留は人が決めた物なのでさわらない）。worker に自分を足す */
+export function startRow(r: Row, me: string, iso: string): Row {
+  const ws = listOf(r.worker)
+  const out: Row = { ...r }
+  if (!ws.map(bare).includes(bare(me))) out.worker = [...ws, me]
+  if (r.status === 'todo') { out.status = 'doing'; out.at = iso }
+  return out
+}
+
+/** git commit の出力から、コミット番号と 1 行目の要約を拾う（例「[main 1a2b3c4] 直し」） */
+export function parseCommit(stdout: string): { hash: string; subject: string } | undefined {
+  const m = stdout.match(/^\[[^\]\n]*?\b([0-9a-f]{7,40})\]\s*(.*)$/m)
+  return m ? { hash: m[1]!, subject: (m[2] ?? '').trim() } : undefined
+}
+export const isCommitCmd = (cmd: string) => /(^|[;&|\s(])git(\s+-C\s+\S+|\s+-c\s+\S+)*\s+commit\b/.test(cmd)
+
+/** コミットを行に入れる：note を「コミット 番号：要約」に、at を今に */
+export function commitRow(r: Row, c: { hash: string; subject: string }, iso: string): Row {
+  const subj = c.subject.replace(/\[task:[^\]]*\]\s*/g, '').trim()
+  const note = `コミット ${c.hash.slice(0, 7)}：${subj}`
+  return { ...r, note: [...note].length > 40 ? [...note].slice(0, 39).join('') + '…' : note, at: iso }
+}
+
+/**
+ * 一覧の JSON の文に、行ごとの直しをかける。変えるのは fn が返した行だけ。
+ * 変わらなければ undefined（書かない）。形（配列 / {tasks}）とほかの欄はそのまま残す
+ */
+export function patchText(text: string, fn: (r: Row) => Row | undefined, iso?: string): string | undefined {
+  const raw = JSON.parse(text) as unknown
+  const arr: Row[] | undefined = Array.isArray(raw) ? raw : Array.isArray((raw as Row)?.tasks) ? ((raw as Row).tasks as Row[]) : undefined
+  if (!arr) return undefined
+  let changed = false
+  const next = arr.map(r => {
+    const n = r && typeof r === 'object' ? fn(r) : undefined
+    if (n && n !== r && JSON.stringify(n) !== JSON.stringify(r)) { changed = true; return n }
+    return r
+  })
+  if (!changed) return undefined
+  const out = Array.isArray(raw) ? next : { ...(raw as Row), tasks: next, ...(iso ? { updatedAt: iso } : {}) }
+  return JSON.stringify(out, null, 2)
+}
+
+/**
+ * ターンを終えようとした係を、止めずに続けさせるか（2026-12-13 shnostop）。
+ * 続けさせる：最後の文に「次に・残り・続けて・取りかかります」などがあり、質問・答え待ち・全部済みの言葉が無い時。
+ */
+const ASKING = /[?？]\s*$|[?？]\s*\n|答え待ち|確認待ち|返事待ち|ご確認|確かめてもらえ|決めてもらえ|選んでください|教えてください|どちらに|よいですか|いいですか|しますか|お願いします/
+const DONE = /全部(済|終|完了)|すべて(済|終|完了)|以上です|完了しました|終わりました|残りはありません|残りなし/
+const MORE = /次に|次は|残り|続けて|続きを|取りかかります|取り掛かります|進めます|これから|このあと|この後|引き続き/
+export function shouldContinue(last: string): boolean {
+  const tail = last.trim().slice(-600)
+  if (tail === '' || ASKING.test(tail) || DONE.test(tail)) return false
+  return MORE.test(tail)
+}
+
+/**
+ * 印（[task:id]）が無い時に、文（頼み・コミットの要約）から行を当てる（2026-12-13 利用者「動いてないじゃん」）。
+ * 行の題・note の 3 文字の切れ端が文に何個あるかで点を付け、いちばん高い 1 行だけを返す（同点・2 個未満なら決めない）。
+ * 終わった行・保留の行は選ばない。
+ */
+export function guessRow(rows: Row[], text: string): string | undefined {
+  const t = text.replace(/\s+/g, '')
+  if (t.length < 3) return undefined
+  let best: string | undefined
+  let top = 0
+  let tie = false
+  for (const r of rows) {
+    if (!open(r) || r.status === 'hold') continue
+    const src = [...String(r.title ?? '').replace(/\s+/g, '')]
+    const seen = new Set<string>()
+    for (let i = 0; i + 3 <= src.length; i++) seen.add(src.slice(i, i + 3).join(''))
+    let n = 0
+    for (const g of seen) if (t.includes(g)) n++
+    if (n > top) { top = n; best = String(r.id); tie = false } else if (n === top && n > 0) tie = true
+  }
+  return top >= 2 && !tie ? best : undefined
+}
