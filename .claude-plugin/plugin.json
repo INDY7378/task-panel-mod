@@ -1,6 +1,6 @@
 {
   "name": "task-panel-mod",
-  "version": "1.0.23",
+  "version": "1.0.24",
   "description": "Claude Code に「タスク管理」のパネルを足す。作業を状態・優先度・進捗率・セッションごとに色分けし、使用量の帯も出す。どのセッションの Claude も作業を自動で一覧に書く",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -20,6 +20,12 @@
       "type": "boolean",
       "title": "係を途中で止めない",
       "description": "worker の対応中の行がある係のセッションが「次に…」で終えようとしたら、続けさせる（3 回まで）",
+      "default": false
+    },
+    "checkReport": {
+      "type": "boolean",
+      "title": "報告後の一覧の点検",
+      "description": "ほかのセッションの報告や裏の作業の完了通知を受けたターンで、自分の行が変わっていなければ、終える前に 1 回だけ更新を促す",
       "default": false
     }
   },
