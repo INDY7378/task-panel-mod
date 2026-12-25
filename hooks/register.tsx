@@ -941,8 +941,10 @@ export const register: Register = (on, options) => {
     const nowR = await $.clock.now()
     const lay = layoutOf(bodyCols, bodyRows, isBySes ? sgroups.length : groups.length, isUsage)
     const svgW = Math.round(Math.max(200, Math.min(720, lay.usageCols * 7)))
+    // 「確認済み」「戻す」の幅。メモを出しているときは、メモの分の幅を使う
+    const okW = shown.some(t => t.status === 'check') ? 10 : shown.some(t => t.confirmed) ? 6 : 0
     // 1 行の題の幅：右の列（優先度・進捗率・メモ）の分を残して、列の幅に収める
-    const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : 0) + (shown.some(t => t.status === 'check') ? 9 : shown.some(t => t.confirmed) ? 5 : 0)
+    const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : okW)
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
@@ -1011,7 +1013,7 @@ export const register: Register = (on, options) => {
                 </Box>
               ) : null,
               <Box key={t.id} flexDirection="row" gap={0}>
-                <Box width={cols ? rowTitleW : undefined} flexGrow={cols ? 0 : 1} flexShrink={0}>
+                <Box width={cols ? rowTitleW : t.status === 'check' || t.confirmed ? Math.max(12, lay.colW - okW) : undefined} flexGrow={cols || t.status === 'check' || t.confirmed ? 0 : 1} flexShrink={0}>
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
                       <Text color={COLOR[t.status]}>▎</Text>
@@ -1032,17 +1034,18 @@ export const register: Register = (on, options) => {
                   )}
                 </Box>
                 )}
-                {showNote && <Text dimColor>{isPri || isPct ? ' │ ' : '│ '}</Text>}
-                {showNote && t.note && (
-                  <Box flexGrow={1} flexShrink={1}>
-                    <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
-                  </Box>
-                )}
+                {/* メモは縮まらず右の物を押し出すので、ボタンはメモの前に置く */}
                 {(t.status === 'check' || t.confirmed) && (
                   <Box key={'okb-' + t.id} flexShrink={0} marginLeft={1}>
                     <Button key={(t.confirmed ? 'undo-' : 'ok-') + t.id} plain hover={{ underline: true }} onPress={() => setConfirmed($, t, !t.confirmed)}>
                       <Text color="#4a90d9" size="caption">{t.confirmed ? '戻す' : '確認済み'}</Text>
                     </Button>
+                  </Box>
+                )}
+                {showNote && <Text dimColor>{isPri || isPct ? ' │ ' : '│ '}</Text>}
+                {showNote && t.note && (
+                  <Box flexGrow={1} flexShrink={1}>
+                    <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
                   </Box>
                 )}
               </Box>,
