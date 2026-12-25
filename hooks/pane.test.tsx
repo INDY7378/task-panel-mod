@@ -263,3 +263,25 @@ test('確認済み：バーに重ねた間だけ出し、進捗率を切った�
   expect(await m.find({ key: 'okb-p1' })).toBeTruthy()
   await m.unmount()
 })
+
+test('Compact：直接の圧縮が使えないときは /compact を実行し、見出しは使用量とタスクで同じ形', async ($, on) => {
+  let direct = 0
+  let refuse = false
+  const ran: string[] = []
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.compact', () => { direct++; if (refuse) throw new Error('not here'); return { skip: 'test' } })
+  on('command.run', (_, e) => { ran.push(e.command); return { text: '' } })
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const a = (await ui.find({ key: 'h-usage' }))?.props
+  const b = (await ui.find({ key: 'h-tasks' }))?.props
+  expect([a?.gap, a?.alignItems]).toEqual([b?.gap, b?.alignItems])
+  await ui.press({ key: 'compact-btn' })
+  expect(direct).toBe(1)
+  expect(ran).toEqual([])
+  refuse = true
+  await ui.press({ key: 'compact-btn' })
+  expect(direct).toBe(2)
+  expect(ran).toEqual(['compact'])
+  await ui.unmount()
+})

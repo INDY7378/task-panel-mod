@@ -71,6 +71,29 @@ async function measureLimit($: EngineInterface): Promise<void> {
   } catch {}
 }
 
+/**
+ * 会話の圧縮（/compact と同じ。手順は usage-pace と同じ）。デスクトップアプリのセッションでは
+ * $.session.compact が使えないため、/compact のコマンドを実行する（応答中なら、応答の後に始まる）
+ */
+let compacting = false
+async function compactNow($: EngineInterface): Promise<void> {
+  if (compacting) return
+  compacting = true
+  $.ui.toast('Compact 開始')
+  try {
+    const r = await $.session.compact()
+    $.ui.toast(r.skip !== undefined ? `Compact 中止：${r.skip}` : 'Compact 完了')
+    await measure($)
+    compacting = false
+    return
+  } catch {}
+  // 圧縮は mod の処理の制限時間（10 秒）より長くかかるので、終わりを待たずに戻る
+  void $.command.run({ command: 'compact' })
+    .catch(() => $.prompt.submit({ text: '/compact', asUser: true }))
+    .catch(() => { $.ui.toast('Compact 実行不可') })
+    .finally(() => { compacting = false })
+}
+
 // 優先度：高＝赤・中＝白・低＝青（ふだんは中）
 const PRI_COLOR: Record<Priority, string> = { high: '#e06c75', mid: '#f2f2f2', low: '#4a90d9' }
 const PRI_LABEL: Record<Priority, string> = { high: '高', mid: '中', low: '低' }
@@ -1133,6 +1156,18 @@ export const register: Register = (on, options) => {
     const optBtn = (
       <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? '表示設定 ▴' : '表示設定 ▾'}</Text></Button>
     )
+    const compactBtn = (
+      <Button key="compact-btn" variant="secondary" onPress={() => compactNow($)}><Text dimColor>Compact</Text></Button>
+    )
+    // 見出しの行：使用量とタスクで同じ形（左に見出し、右端にボタン）
+    const head = (key: string, title: string, btn: typeof optBtn, mid?: typeof pills | false) => (
+      <Box key={key} flexDirection="row" gap={2} alignItems="center" flexWrap="wrap">
+        <Text weight="semibold" size="body">{title}</Text>
+        {mid}
+        <Box key={key + '-sp'} flexGrow={1} />
+        {btn}
+      </Box>
+    )
     const optsRow = isOpts && (
       <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
         <Button key="usage-btn" variant="secondary" onPress={() => togglePref($, 'showUsage')}><Text color={isUsage ? ON_COLOR : undefined} dimColor={!isUsage} weight={isUsage ? 'semibold' : undefined}>使用量</Text></Button>
@@ -1153,12 +1188,7 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="row" gap={COL_GAP}>
           <Box key="w-tasks" flexDirection="column" gap={1} flexGrow={1} flexShrink={1}>
-            <Box flexDirection="row" gap={2} alignItems="center" flexWrap="wrap">
-              <Text weight="semibold" size="body">タスク</Text>
-              {isCount && pills}
-              <Box key="w-spacer" flexGrow={1} />
-              {optBtn}
-            </Box>
+            {head('h-tasks', 'タスク', optBtn, isCount && pills)}
             {optsRow}
             {errLine}
             {list}
@@ -1166,7 +1196,7 @@ export const register: Register = (on, options) => {
           </Box>
           {isUsage && (
             <Box key="w-usage" flexDirection="column" gap={1} width={lay.usageCols} flexShrink={0}>
-              <Text weight="semibold" size="body">使用量</Text>
+              {head('h-usage', '使用量', compactBtn)}
               {usageBox}
             </Box>
           )}
@@ -1175,14 +1205,9 @@ export const register: Register = (on, options) => {
     }
     return (
       <Box flexDirection="column" gap={1}>
-        {isUsage && <Text weight="semibold" size="body">使用量</Text>}
+        {isUsage && head('h-usage', '使用量', compactBtn)}
         {isUsage && usageBox}
-        <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-          <Text weight="semibold" size="body">タスク</Text>
-          <Box flexDirection="row" gap={1}>
-            {optBtn}
-          </Box>
-        </Box>
+        {head('h-tasks', 'タスク', optBtn)}
         {optsRow}
         {isCount && pills}
         {errLine}
