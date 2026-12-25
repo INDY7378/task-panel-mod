@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register, EngineInterface } from 'claude-code'
 
 import type { Board, Task, TaskStatus, Usage, Priority } from '../types'
-import { taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, patchText, workersOf, shouldContinue, guessRow, isDelegateTool, delegateTargets, missingDelegateRow, isReportTurn, mySig } from './auto'
+import { taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, patchText, workersOf, shouldContinue, guessRow, isDelegateTool, delegateTargets, missingDelegateRow, isReportTurn, mySig, rowId, confirmRow, unconfirmRow } from './auto'
 import type { Row } from './auto'
 
 // 作業の一覧（Claude が書きかえる JSON）。場所は設定（userConfig の file）で変えられる。
@@ -99,6 +99,7 @@ function parse(text: string): Board {
       sessions: typeof o.session === 'string' ? [o.session] : Array.isArray(o.session) ? o.session.filter((x): x is string => typeof x === 'string') : undefined,
       workers: typeof o.worker === 'string' ? [o.worker] : Array.isArray(o.worker) ? o.worker.filter((x): x is string => typeof x === 'string') : undefined,
       at: typeof o.at === 'string' ? o.at : undefined,
+      confirmed: o.status === 'done' && !!o.confirmed && typeof o.confirmed === 'object',
     })
   }
   // 同じ id の作業が何度書かれていても 1 行だけ出す（あとに書かれた物を使う）
@@ -335,6 +336,10 @@ async function readShared($: EngineInterface, now: number): Promise<{ act: Recor
         const v = Number(await $.store.get(k))
         if (Number.isFinite(v) && v > now) bg[k.slice(3)] = v
         else if (Number.isFinite(v) && now - v > FORGET_MS) { try { await $.store.delete(k) } catch {} }
+      } else if (k.startsWith(OK_PREFIX)) {
+        // 相手のセッションがもう無い通知は、30 日で消す
+        const v = (await $.store.get(k)) as Notice | undefined
+        if (now - Number(v?.at ?? 0) > 30 * FORGET_MS) { try { await $.store.delete(k) } catch {} }
       } else if (k.startsWith(CUR_PREFIX)) {
         const v = await $.store.get(k)
         if (typeof v === 'string') cur[k.slice(CUR_PREFIX.length)] = v
@@ -673,6 +678,55 @@ async function mutate($: EngineInterface, fn: (r: Row) => Row | undefined): Prom
   }
   return false
 }
+// ── 確認済み：確認待ちの行を利用者がパネルで完了へ移し、担当のセッションの次の発言時に 1 回だけ伝える ──
+// 通知は一覧の行と別に $.store へ置く（「既読」で行が消えても伝わるように）。セッションと行ごとに 1 件
+const OK_PREFIX = 'ok:'
+type Notice = { kind: 'ok' | 'undo'; id: string; title: string; at: number }
+const okKey = (sid: string, id: string) => `${OK_PREFIX}${sid}:${id}`
+/** 伝える相手：行を立てたセッションと担当のセッション。どちらも無ければ、押したセッション */
+const tellIds = (t: Task) => {
+  const ids = [...new Set([...(t.sessions ?? []), ...(t.workers ?? [])].map(bare))]
+  return ids.length > 0 ? ids : MY_ID !== '' ? [bare(MY_ID)] : []
+}
+async function setConfirmed($: EngineInterface, t: Task, ok: boolean): Promise<void> {
+  const now = await $.clock.now()
+  const iso = new Date(now).toISOString()
+  const done = await mutate($, r => rowId(r) !== t.id ? undefined : ok ? confirmRow(r, iso) : unconfirmRow(r, iso))
+  if (!done) {
+    $.ui.toast(`更新不可：${t.title}`)
+    await load($)
+    return
+  }
+  for (const sid of tellIds(t)) {
+    const key = okKey(sid, t.id)
+    try {
+      // まだ伝えていない確認済みを戻したときは、通知を取り消すだけにする
+      const held = (await $.store.get(key)) as Notice | undefined
+      if (!ok && held?.kind === 'ok') await $.store.delete(key)
+      else await $.store.set(key, { kind: ok ? 'ok' : 'undo', id: t.id, title: t.title, at: now } satisfies Notice)
+    } catch {}
+  }
+  await load($)
+}
+/** このセッションへの、まだ伝えていない通知 */
+async function noticesFor($: EngineInterface): Promise<{ keys: string[]; text: string }> {
+  const keys: string[] = []
+  const lines: string[] = []
+  if (MY_ID === '') return { keys, text: '' }
+  try {
+    const pre = `${OK_PREFIX}${bare(MY_ID)}:`
+    for (const k of await $.store.keys()) {
+      if (!k.startsWith(pre)) continue
+      const n = (await $.store.get(k)) as Notice | undefined
+      if (!n || typeof n !== 'object') continue
+      keys.push(k)
+      lines.push(`- ${n.id}「${n.title}」：${n.kind === 'ok' ? '確認済み（完了に変更済み）' : '確認済みの取り消し（確認待ちに変更済み）'}`)
+    }
+  } catch {}
+  if (lines.length === 0) return { keys, text: '' }
+  return { keys, text: ['', '## 利用者がパネルで変更した行', ...lines, '確認済みの行は利用者の確認が終わっている。確認を再度求めず、行を確認待ちに戻さない。確認済みは内容の確認だけを表し、push・公開・削除など別の操作の許可には使わない。'].join(NL) }
+}
+
 async function rowsNow($: EngineInterface): Promise<Row[]> {
   try {
     const raw = JSON.parse(String(await $.fs.read(FILE))) as unknown
@@ -741,8 +795,11 @@ export const register: Register = (on, options) => {
     if (REPORT_ON && MY_ID !== '' && isReportTurn(e.text)) { try { reportSig = mySig(await rowsNow($), MY_ID) } catch {} }
     const auto = cur && lastNew ? `${NL}- 今の行は ${cur}（終わったら done にする。コミットのメッセージに [task:${cur}] を入れる）` : ''
     const note = NEEDS_INIT ? firstRunText() : keepText() + auto + fixText(await read($, board), await $.clock.now())
+    const told = await noticesFor($)
     try { if (cur) await load($) } catch {}
-    return next({ ...e, context: [...(e.context ?? []), note] })
+    const r = await next({ ...e, context: [...(e.context ?? []), note + told.text] })
+    for (const k of told.keys) { try { await $.store.delete(k) } catch {} }
+    return r
   })
 
   on('session.start', async ($, e, next) => {
@@ -885,7 +942,7 @@ export const register: Register = (on, options) => {
     const lay = layoutOf(bodyCols, bodyRows, isBySes ? sgroups.length : groups.length, isUsage)
     const svgW = Math.round(Math.max(200, Math.min(720, lay.usageCols * 7)))
     // 1 行の題の幅：右の列（優先度・進捗率・メモ）の分を残して、列の幅に収める
-    const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : 0)
+    const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : 0) + (shown.some(t => t.status === 'check') ? 9 : shown.some(t => t.confirmed) ? 5 : 0)
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
@@ -979,6 +1036,13 @@ export const register: Register = (on, options) => {
                 {showNote && t.note && (
                   <Box flexGrow={1} flexShrink={1}>
                     <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
+                  </Box>
+                )}
+                {(t.status === 'check' || t.confirmed) && (
+                  <Box key={'okb-' + t.id} flexShrink={0} marginLeft={1}>
+                    <Button key={(t.confirmed ? 'undo-' : 'ok-') + t.id} plain hover={{ underline: true }} onPress={() => setConfirmed($, t, !t.confirmed)}>
+                      <Text color="#4a90d9" size="caption">{t.confirmed ? '戻す' : '確認済み'}</Text>
+                    </Button>
                   </Box>
                 )}
               </Box>,

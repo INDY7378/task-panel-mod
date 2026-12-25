@@ -54,6 +54,23 @@ export function commitRow(r: Row, c: { hash: string; subject: string }, iso: str
   return { ...r, note: [...note].length > 40 ? [...note].slice(0, 39).join('') + '…' : note, at: iso }
 }
 
+/** 行の id（id の無い行は題を使う。パネルの読み方と同じ） */
+export const rowId = (r: Row) => (typeof r.id === 'string' ? r.id : String(r.title ?? ''))
+
+/** 利用者がパネルで「確認済み」を押した行：確認待ちだけを完了にし、戻すための元の進捗率を confirmed に残す */
+export function confirmRow(r: Row, iso: string): Row | undefined {
+  if (r.status !== 'check') return undefined
+  return { ...r, status: 'done', pct: 100, doneAt: iso, at: iso, confirmed: { by: 'user', at: iso, ...(r.pct !== undefined ? { pct: r.pct } : {}) } }
+}
+
+/** 「戻す」：確認済みで完了にした行だけを、元の進捗率の確認待ちに戻す */
+export function unconfirmRow(r: Row, iso: string): Row | undefined {
+  if (r.status !== 'done' || !r.confirmed || typeof r.confirmed !== 'object') return undefined
+  const { confirmed, doneAt: _doneAt, pct: _pct, ...rest } = r
+  const old = (confirmed as Row).pct
+  return { ...rest, status: 'check', at: iso, ...(old !== undefined ? { pct: old } : {}) }
+}
+
 /**
  * 一覧の JSON の文に、行ごとの直しをかける。変えるのは fn が返した行だけ。
  * 変わらなければ undefined（書かない）。形（配列 / {tasks}）とほかの欄はそのまま残す

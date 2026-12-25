@@ -31,14 +31,14 @@ const TASKS = JSON.stringify({
 // リモートコントロールの先から打った形
 const RUN: CommandRunInput = { command: 'task-panel-mod', args: '', origin: { kind: 'bridge' }, presentation: { isFullscreen: false, columns: 80 } }
 type Opened = { isPlaced: true } | { isPlaced: false; reason: string }
-async function start($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], o: { open?: () => Opened; surfaces?: () => RenderSurface[] } = {}) {
+async function start($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], o: { open?: () => Opened; surfaces?: () => RenderSurface[]; file?: () => string } = {}) {
   on('clock.every', () => ({ value: undefined }))
   on('clock.now', () => ({ value: Date.now() }))
   on('ui.open', () => ({ value: o.open ? o.open() : { isPlaced: true } }))
   on('session.surfaces', () => ({ value: o.surfaces ? o.surfaces() : ['desktop'] }))
   on('session.attach', (_, e) => ({ clientId: e.clientId }))
   on('command.register', () => ({ value: { command: 'task-panel-mod' } }))
-  on('fs.read', () => ({ value: TASKS }))
+  on('fs.read', () => ({ value: o.file ? o.file() : TASKS }))
   const kv = new Map<string, unknown>()
   on('store.get', (_, e) => ({ value: kv.get(e.key) }))
   on('store.set', (_, e) => { kv.set(e.key, e.value); return { value: { isSet: true, version: 1 } } })
@@ -191,4 +191,40 @@ test('文字の一覧は行に上限がある', () => {
   expect(t.split('\n').length).toBe(1 + 15 + 1)
   expect(t).toContain('ほか 5 件')
   expect(t).toContain('…')
+})
+
+test('確認済み：確認待ちを完了へ移し、担当のセッションの次の発言で 1 回だけ伝え、戻せる', async ($, on) => {
+  const row = { id: 'k1', title: '画面の確認', status: 'check', pct: 80, note: '修正済み・利用者の確認待ち' }
+  let file = JSON.stringify({ tasks: [{ ...row, session: 'local_test' }, { ...row, id: 'k2', title: '別の担当', session: 'other' }, { id: 'd1', title: '作業', status: 'doing', session: 'other' }] })
+  let version = 1
+  const seenCtx: string[] = []
+  on('fs.stat', () => ({ value: { version, size: file.length } as never }))
+  on('fs.write', (_, e) => { file = e.text; version++; return { value: { isSet: true, version } } })
+  on('prompt.submit', (_, e) => { seenCtx.push((e.context ?? []).join('')); return { text: e.text } })
+  await start($, on, { file: () => file })
+  const rows = () => Object.fromEntries((JSON.parse(file).tasks as { id: string }[]).map(r => [r.id, r])) as Record<string, Record<string, unknown>>
+  const say = async () => { await $.prompt.submit({ text: 'つぎの話', wait: false } as never); return seenCtx[seenCtx.length - 1]! }
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ key: 'ok-d1' })).toBeUndefined()
+  await ui.press({ key: 'ok-k1' })
+  expect(rows().k1).toMatchObject({ status: 'done', pct: 100, confirmed: { by: 'user', pct: 80 } })
+  expect(typeof rows().k1!.doneAt).toBe('string')
+  expect(rows().k2!.status).toBe('check')
+  expect(await say()).toContain('k1「画面の確認」：確認済み')
+  expect(await say()).not.toContain('利用者がパネルで変更した行')
+  // 伝えた後に戻すと、取り消しを伝える
+  await ui.press({ key: 'undo-k1' })
+  expect(rows().k1).toMatchObject({ status: 'check', pct: 80 })
+  expect(rows().k1!.confirmed).toBeUndefined()
+  expect(rows().k1!.doneAt).toBeUndefined()
+  expect(await say()).toContain('確認済みの取り消し')
+  // 伝える前に戻すと、何も伝えない
+  await ui.press({ key: 'ok-k1' })
+  await ui.press({ key: 'undo-k1' })
+  expect(await say()).not.toContain('利用者がパネルで変更した行')
+  // ほかのセッションの行は、このセッションには伝えない
+  await ui.press({ key: 'ok-k2' })
+  expect(rows().k2!.status).toBe('done')
+  expect(await say()).not.toContain('利用者がパネルで変更した行')
+  await ui.unmount()
 })
