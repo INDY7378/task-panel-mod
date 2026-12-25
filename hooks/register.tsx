@@ -67,7 +67,9 @@ async function measureLimit($: EngineInterface): Promise<void> {
   try {
     const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
     const lim = b?.rawMaxTokens ?? 0
-    if (lim > 0) await update($, usage, v => ({ ...v, ctxLimit: lim }))
+    // 自動圧縮が始まるトークン数（自動圧縮がオフなら無い）
+    const auto = b?.autoCompactThreshold
+    if (lim > 0) await update($, usage, v => ({ ...v, ctxLimit: lim, ctxAuto: auto !== undefined && auto > 0 ? auto : undefined }))
   } catch {}
 }
 
@@ -611,16 +613,40 @@ function barParts(used: number, passed: number, proj: number | null): BarPart[] 
   run(100)
   return out
 }
-/** 細い帯（SVG）：枠＝100%、青＝使った分、黄の線＝経過、緑の線＝見込み */
-function meterSvg(used: number, passed: number, proj: number | null, width: number): string {
-  const x = (v: number) => (Math.max(0, Math.min(100, v)) / 100) * (width - 2) + 1
+/** コンテキストの帯に付ける、自動圧縮が始まる位置（上限に対する %）とトークン数の字 */
+type AutoMark = { at: number; text: string }
+/** 帯（SVG）の高さ：上に経過、下に見込みの字を置く分を足す */
+export const meterH = (passed: number, proj: number | null, auto: AutoMark | null = null) => (Number.isFinite(passed) ? 14 : 0) + 14 + (proj !== null || auto !== null ? 14 : 0)
+/** 印の位置に矢印と字を付ける：左半分では印の右へ、右半分では印の左へ伸ばし、帯の外に出さない */
+function markText(x: number, y: number, arrow: string, text: string, color: string, width: number): string {
+  const isLeft = x < width / 2
+  const at = isLeft ? Math.max(0, x - 5) : Math.min(width, x + 5)
+  return `<text x="${at.toFixed(1)}" y="${y}" text-anchor="${isLeft ? 'start' : 'end'}" fill="${color}">${isLeft ? arrow + text : text + arrow}</text>`
+}
+/** 使用量の帯（SVG。usage-pace と同じ見せ方）：青＝使った分、上の ▼＝経過、下の ▲＝見込み（100% 超えは赤で右端）。コンテキストは下の ▲＝自動圧縮の位置 */
+export function meterSvg(used: number, passed: number, proj: number | null, width: number, auto: AutoMark | null = null): string {
+  const x = (v: number) => (Math.max(0, Math.min(100, v)) / 100) * width
+  const tick = (v: number) => Math.max(0, Math.min(width - 2, x(v) - 1)).toFixed(1)
+  const h = meterH(passed, proj, auto)
+  const top = Number.isFinite(passed) ? 16 : 2
   const out = [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 12" width="${width}" height="12">`,
-    `<rect x="0.5" y="3.5" width="${width - 1}" height="5" rx="2.5" fill="#80808030" stroke="#80808080" stroke-width="1"/>`,
-    `<rect x="1" y="4" width="${(x(used) - 1).toFixed(1)}" height="4" rx="2" fill="#4a90d9"/>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${h}" width="${width}" height="${h}" font-family="Segoe UI, system-ui, sans-serif" font-size="11">`,
+    `<rect x="0" y="${top}" width="${width}" height="10" rx="3" fill="#80808040"/>`,
+    `<rect x="0" y="${top}" width="${x(used).toFixed(1)}" height="10" rx="3" fill="${used >= 100 ? '#e06c75' : '#4a90d9'}"/>`,
   ]
-  if (Number.isFinite(passed)) out.push(`<rect x="${(x(passed) - 1).toFixed(1)}" y="0" width="2" height="12" fill="#e5c07b"/>`)
-  if (proj !== null) out.push(`<rect x="${(x(proj) - 1).toFixed(1)}" y="0" width="2" height="12" fill="${proj > 100 ? '#e06c75' : '#4ec96b'}"/>`)
+  if (Number.isFinite(passed)) {
+    out.push(`<rect x="${tick(passed)}" y="${top - 3}" width="2" height="16" fill="#d19a3a"/>`)
+    out.push(markText(x(passed), 10, '▼', `経過 ${passed}%`, '#d19a3a', width))
+  }
+  if (proj !== null) {
+    const color = proj > 100 ? '#e06c75' : '#3fae5a'
+    out.push(`<rect x="${tick(proj)}" y="${top - 3}" width="2" height="16" fill="${color}"/>`)
+    out.push(markText(x(proj), top + 23, '▲', `見込み ${proj}%`, color, width))
+  }
+  if (auto !== null) {
+    out.push(`<rect x="${tick(auto.at)}" y="${top - 3 < 0 ? 0 : top - 3}" width="2" height="16" fill="#e07830"/>`)
+    out.push(markText(x(auto.at), top + 23, '▲', `自動圧縮 ${auto.text}`, '#e07830', width))
+  }
   out.push('</svg>')
   return out.join('')
 }
@@ -1109,6 +1135,7 @@ export const register: Register = (on, options) => {
     // 上限は 自動の要約の窓（なければモデルの窓）。％も その上限に対して出す
     const lim = u.ctxLimit && u.ctxLimit > 0 ? u.ctxLimit : u.ctxWindow
     const ctxPct = lim > 0 ? Math.min(100, Math.round((u.ctxTokens / lim) * 100)) : u.ctx
+    const auto: AutoMark | null = u.ctxAuto && lim > 0 ? { at: Math.min(100, Math.round((u.ctxAuto / lim) * 100)), text: `${Math.round(u.ctxAuto / 1000)}k` } : null
     const ctxText = `${Math.round(u.ctxTokens / 1000)}k / ${Math.round(lim / 1000)}k`
     const now = await $.clock.now()
     const usageBox = (
@@ -1126,12 +1153,13 @@ export const register: Register = (on, options) => {
                 <Text weight="semibold">{w?.name ?? r.kind} </Text>
                 <Text>{`${r.pct}%`}</Text>
                 <Text dimColor>{`${Number.isFinite(rest) ? `・あと ${left(rest)}` : ''}`}</Text>
-                {proj !== null && <Text color={over ? '#e06c75' : '#4ec96b'}>{`・見込み ${proj}%`}</Text>}
+                {/* 帯に字を書けない画面だけ、経過と見込みを文で出す */}
+                {!Svg && Number.isFinite(passed) && <Text dimColor>{`・経過 ${passed}%`}</Text>}
+                {!Svg && proj !== null && <Text color={over ? '#e06c75' : '#4ec96b'}>{`・見込み ${proj}%`}</Text>}
               </Text>
-              {/* 枠＝100%。青＝今使った分、うすい色＝見込みまでの残り、太い縦の棒＝見込みの位置 */}
               <Box key={'bar-' + r.kind} width="100%">
                 {Svg ? (
-                  <Svg source={meterSvg(r.pct, passed, proj, svgW)} width={svgW} height={12} alt={`${w?.name ?? r.kind} ${r.pct}%`} />
+                  <Svg source={meterSvg(r.pct, passed, proj, svgW)} width={svgW} height={meterH(passed, proj)} alt={`${w?.name ?? r.kind} ${r.pct}%${Number.isFinite(passed) ? `・経過 ${passed}%` : ''}${proj !== null ? `・見込み ${proj}%` : ''}`} />
                 ) : (
                   <Progress label={w?.name ?? r.kind} value={Math.min(100, r.pct)} max={100} color="#4a90d9" />
                 )}
@@ -1144,10 +1172,10 @@ export const register: Register = (on, options) => {
             {Svg ? (
               <Box flexDirection="column">
                 <Text size="caption"><Text weight="semibold">コンテキスト </Text><Text>{`${ctxPct}%`}</Text><Text dimColor>{`・${ctxText}`}</Text></Text>
-                <Svg source={meterSvg(ctxPct, NaN, null, svgW)} width={svgW} height={12} alt={`コンテキスト ${ctxPct}%`} />
+                <Svg source={meterSvg(ctxPct, NaN, null, svgW, auto)} width={svgW} height={meterH(NaN, null, auto)} alt={`コンテキスト ${ctxPct}%${auto ? `・自動圧縮 ${auto.text}` : ''}`} />
               </Box>
             ) : (
-              <Progress label="コンテキスト" value={ctxPct} max={100} valueText={`${ctxPct}%・${ctxText}`} color="#4a90d9" />
+              <Progress label="コンテキスト" value={ctxPct} max={100} valueText={`${ctxPct}%・${ctxText}${auto ? `・自動圧縮 ${auto.text}` : ''}`} color="#4a90d9" />
             )}
           </Box>
         )}

@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { problems, boardText, pctSvg } from './register'
+import { problems, boardText, pctSvg, meterSvg, meterH } from './register'
 import type { Board } from '../types'
 import type { SessionContextBreakdown, RenderSurface, CommandRunInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
@@ -50,7 +50,7 @@ async function start($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], o:
   on('session.usage', (_, e) => ({ value: {
     startedAt: 0,
     rateLimits: [],
-    context: { tokens: 200_000, window: 1_000_000, percent: 20, ...(e?.breakdown ? { breakdown: { rawMaxTokens: 400_000 } as unknown as SessionContextBreakdown } : {}) },
+    context: { tokens: 200_000, window: 1_000_000, percent: 20, ...(e?.breakdown ? { breakdown: { rawMaxTokens: 400_000, autoCompactThreshold: 360_000 } as unknown as SessionContextBreakdown } : {}) },
   } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -283,5 +283,27 @@ test('Compact：直接の圧縮が使えないときは /compact を実行し、
   await ui.press({ key: 'compact-btn' })
   expect(direct).toBe(2)
   expect(ran).toEqual(['compact'])
+  await ui.unmount()
+})
+
+test('使用量の帯：経過を上・見込みを下に、印と数字で書く', () => {
+  const a = meterSvg(28, 31, 90, 320)
+  expect(a).toContain('text-anchor="start" fill="#d19a3a">▼経過 31%</text>')
+  expect(a).toContain('text-anchor="end" fill="#3fae5a">見込み 90%▲</text>')
+  // 100% を超えた見込みは赤で、帯の右端に収める
+  const b = meterSvg(80, 40, 200, 320)
+  expect(b).toContain('x="320.0" y="39" text-anchor="end" fill="#e06c75">見込み 200%▲')
+  // コンテキストは印も字も無い
+  expect(meterSvg(50, NaN, null, 320)).not.toContain('<text')
+  expect([meterH(31, 90), meterH(3, null), meterH(NaN, null)]).toEqual([42, 28, 14])
+})
+
+test('コンテキストの帯に、自動圧縮が始まる位置を出す', async ($, on) => {
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const svg = await ui.find({ type: 'Svg' })
+  expect(svg?.props.alt).toBe('コンテキスト 50%・自動圧縮 360k')
+  expect(svg?.props.source).toContain('自動圧縮 360k▲')
+  expect(svg?.props.height).toBe(28)
   await ui.unmount()
 })
