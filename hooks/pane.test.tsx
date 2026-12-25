@@ -114,6 +114,12 @@ test('コンテキストは自動要約の窓（autoCompactWindow）で割る', 
   await ui.unmount()
 })
 
+test('見張り：確認待ちに残った作業中のメモを見つけ、利用者を待つ普通のメモは見つけない', async () => {
+  const hit = (note: string) => problems({ doneHideMinutes: 5, tasks: [{ id: 'a', title: '作業', status: 'check', note }] }, 0).has('a')
+  for (const n of ['係が直している', '調べ中', '担当のセッションが実装を続ける', '担当が原因を特定する', 'エージェントが結果を集める', '原因を調査中', '修正中', '一覧を更新中', '作業中', '対応中']) expect([n, hit(n)]).toEqual([n, true])
+  for (const n of ['修正済み、利用者の確認待ち', '対策案の承認待ち', 'push 済み・リロード後の確認待ち', '1.0.24 あり・取り込みの指示待ち', '担当のセッションが修正済み・利用者の確認待ち', 'エージェントが調査完了・方針の判断待ち', '対応中の行の色の確認待ち', '作業中断の承認待ち', '画面を見てほしい']) expect([n, hit(n)]).toEqual([n, false])
+})
+
 test('見張り：止まった対応中・作業の確認待ち・同じ題を見つける', async () => {
   const now = Date.parse('2026-12-05T09:00:00Z')
   const b: Board = {
