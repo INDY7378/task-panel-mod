@@ -615,8 +615,10 @@ function barParts(used: number, passed: number, proj: number | null): BarPart[] 
 }
 /** コンテキストの帯に付ける、自動圧縮が始まる位置（上限に対する %）とトークン数の字 */
 type AutoMark = { at: number; text: string }
+/** 使用量の帯の太さ（印の縦線は上下に 3 ずつはみ出す） */
+const BAR_H = 6
 /** 帯（SVG）の高さ：上に経過、下に見込みの字を置く分を足す */
-export const meterH = (passed: number, proj: number | null, auto: AutoMark | null = null) => (Number.isFinite(passed) ? 14 : 0) + 14 + (proj !== null || auto !== null ? 14 : 0)
+export const meterH = (passed: number, proj: number | null, auto: AutoMark | null = null) => (Number.isFinite(passed) ? 14 : 0) + BAR_H + 6 + (proj !== null || auto !== null ? 14 : 0)
 /** 印の位置に矢印と字を付ける：左半分では印の右へ、右半分では印の左へ伸ばし、帯の外に出さない */
 function markText(x: number, y: number, arrow: string, text: string, color: string, width: number): string {
   const isLeft = x < width / 2
@@ -628,24 +630,24 @@ export function meterSvg(used: number, passed: number, proj: number | null, widt
   const x = (v: number) => (Math.max(0, Math.min(100, v)) / 100) * width
   const tick = (v: number) => Math.max(0, Math.min(width - 2, x(v) - 1)).toFixed(1)
   const h = meterH(passed, proj, auto)
-  const top = Number.isFinite(passed) ? 16 : 2
+  const top = Number.isFinite(passed) ? 17 : 3
   const out = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${h}" width="${width}" height="${h}" font-family="Segoe UI, system-ui, sans-serif" font-size="11">`,
-    `<rect x="0" y="${top}" width="${width}" height="10" rx="3" fill="#80808040"/>`,
-    `<rect x="0" y="${top}" width="${x(used).toFixed(1)}" height="10" rx="3" fill="${used >= 100 ? '#e06c75' : '#4a90d9'}"/>`,
+    `<rect x="0" y="${top}" width="${width}" height="${BAR_H}" rx="3" fill="#80808040"/>`,
+    `<rect x="0" y="${top}" width="${x(used).toFixed(1)}" height="${BAR_H}" rx="3" fill="${used >= 100 ? '#e06c75' : '#4a90d9'}"/>`,
   ]
   if (Number.isFinite(passed)) {
-    out.push(`<rect x="${tick(passed)}" y="${top - 3}" width="2" height="16" fill="#d19a3a"/>`)
+    out.push(`<rect x="${tick(passed)}" y="${top - 3}" width="2" height="${BAR_H + 6}" fill="#d19a3a"/>`)
     out.push(markText(x(passed), 10, '▼', `経過 ${passed}%`, '#d19a3a', width))
   }
   if (proj !== null) {
     const color = proj > 100 ? '#e06c75' : '#3fae5a'
-    out.push(`<rect x="${tick(proj)}" y="${top - 3}" width="2" height="16" fill="${color}"/>`)
-    out.push(markText(x(proj), top + 23, '▲', `見込み ${proj}%`, color, width))
+    out.push(`<rect x="${tick(proj)}" y="${top - 3}" width="2" height="${BAR_H + 6}" fill="${color}"/>`)
+    out.push(markText(x(proj), top + BAR_H + 13, '▲', `見込み ${proj}%`, color, width))
   }
   if (auto !== null) {
-    out.push(`<rect x="${tick(auto.at)}" y="${top - 3 < 0 ? 0 : top - 3}" width="2" height="16" fill="#e07830"/>`)
-    out.push(markText(x(auto.at), top + 23, '▲', `自動圧縮 ${auto.text}`, '#e07830', width))
+    out.push(`<rect x="${tick(auto.at)}" y="${top - 3}" width="2" height="${BAR_H + 6}" fill="#e07830"/>`)
+    out.push(markText(x(auto.at), top + BAR_H + 13, '▲', `自動圧縮 ${auto.text}`, '#e07830', width))
   }
   out.push('</svg>')
   return out.join('')

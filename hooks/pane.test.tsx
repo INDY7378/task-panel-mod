@@ -292,10 +292,10 @@ test('使用量の帯：経過を上・見込みを下に、印と数字で書�
   expect(a).toContain('text-anchor="end" fill="#3fae5a">見込み 90%▲</text>')
   // 100% を超えた見込みは赤で、帯の右端に収める
   const b = meterSvg(80, 40, 200, 320)
-  expect(b).toContain('x="320.0" y="39" text-anchor="end" fill="#e06c75">見込み 200%▲')
+  expect(b).toContain('x="320.0" y="36" text-anchor="end" fill="#e06c75">見込み 200%▲')
   // コンテキストは印も字も無い
   expect(meterSvg(50, NaN, null, 320)).not.toContain('<text')
-  expect([meterH(31, 90), meterH(3, null), meterH(NaN, null)]).toEqual([42, 28, 14])
+  expect([meterH(31, 90), meterH(3, null), meterH(NaN, null)]).toEqual([40, 26, 12])
 })
 
 test('コンテキストの帯に、自動圧縮が始まる位置を出す', async ($, on) => {
@@ -304,6 +304,6 @@ test('コンテキストの帯に、自動圧縮が始まる位置を出す', as
   const svg = await ui.find({ type: 'Svg' })
   expect(svg?.props.alt).toBe('コンテキスト 50%・自動圧縮 360k')
   expect(svg?.props.source).toContain('自動圧縮 360k▲')
-  expect(svg?.props.height).toBe(28)
+  expect(svg?.props.height).toBe(26)
   await ui.unmount()
 })
