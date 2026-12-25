@@ -954,7 +954,14 @@ export const register: Register = (on, options) => {
     const lay = layoutOf(bodyCols, bodyRows, isBySes ? sgroups.length : groups.length, isUsage)
     const svgW = Math.round(Math.max(200, Math.min(720, lay.usageCols * 7)))
     // 「確認済み」「戻す」の幅。メモを出しているときは、メモの分の幅を使う
-    const okW = shown.some(t => t.status === 'check') ? 10 : shown.some(t => t.confirmed) ? 6 : 0
+    // 進捗率の列があれば、バーにマウスを重ねた間だけバーの上に出す。重ねる操作の無いモバイルでは、いつも出す
+    const okOver = isPct && e.surface !== 'mobile'
+    const okButton = (t: Task) => (
+      <Button key={(t.confirmed ? 'undo-' : 'ok-') + t.id} plain onPress={() => setConfirmed($, t, !t.confirmed)}>
+        <Text color={okOver ? '#ffffff' : '#4a90d9'} size="caption">{t.confirmed ? '戻す' : '確認済み'}</Text>
+      </Button>
+    )
+    const okW = okOver ? 0 : shown.some(t => t.status === 'check') ? 10 : shown.some(t => t.confirmed) ? 6 : 0
     // 1 行の題の幅：右の列（優先度・進捗率・メモ）の分を残して、列の幅に収める
     const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? (Svg ? 5 : 3) : 0) + (showNote ? 13 : okW)
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
@@ -1046,14 +1053,18 @@ export const register: Register = (on, options) => {
                   ) : (
                     <Text color={pctColor(t.pct)} weight="semibold" tabular>{String(t.pct)}</Text>
                   ))}
+                  {/* 幅を決めておかないと、バーの幅で字が折り返す */}
+                  {okOver && (t.status === 'check' || t.confirmed) && (
+                    <Box position="absolute" top={0} left={0} width={t.confirmed ? 5 : 8} justifyContent="center" backgroundColor="#1f4e79" display="none" hover={{ display: 'flex' }}>
+                      {okButton(t)}
+                    </Box>
+                  )}
                 </Box>
                 )}
                 {/* メモは縮まらず右の物を押し出すので、ボタンはメモの前に置く */}
-                {(t.status === 'check' || t.confirmed) && (
+                {!okOver && (t.status === 'check' || t.confirmed) && (
                   <Box key={'okb-' + t.id} flexShrink={0} marginLeft={1}>
-                    <Button key={(t.confirmed ? 'undo-' : 'ok-') + t.id} plain hover={{ underline: true }} onPress={() => setConfirmed($, t, !t.confirmed)}>
-                      <Text color="#4a90d9" size="caption">{t.confirmed ? '戻す' : '確認済み'}</Text>
-                    </Button>
+                    {okButton(t)}
                   </Box>
                 )}
                 {showNote && <Text dimColor>{isPri || isPct ? ' │ ' : '│ '}</Text>}

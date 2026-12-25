@@ -243,3 +243,23 @@ test('進捗率：バーに % なしの数字を重ねる', async ($, on) => {
   expect(pctSvg(100, true)).toContain('width="30.0"')
   await ui.unmount()
 })
+
+test('確認済み：バーに重ねた間だけ出し、進捗率を切ったときとモバイルではいつも出す', async ($, on) => {
+  await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'check', pct: 40 }, { id: 'p2', title: '別の作業', status: 'doing', pct: 10 }] }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // 常に出る置き場は無く、重ねる側のボタンだけがある
+  expect(await ui.find({ key: 'okb-p1' })).toBeUndefined()
+  expect(await ui.find({ key: 'ok-p1' })).toBeTruthy()
+  expect(await ui.find({ key: 'ok-p2' })).toBeUndefined()
+  const cards = JSON.stringify(await ui.find({ key: 'pct-p1' }))
+  expect(cards).toContain('"position":"absolute"')
+  expect(cards).toContain('"hover":{"display":"flex"}')
+  await ui.press({ key: 'opt-btn' })
+  await ui.press({ key: 'pct-btn' })
+  expect(await ui.find({ key: 'okb-p1' })).toBeTruthy()
+  await ui.press({ key: 'pct-btn' })
+  await ui.unmount()
+  const m = await $.ui.mount({ ...PANE, surface: 'mobile' })
+  expect(await m.find({ key: 'okb-p1' })).toBeTruthy()
+  await m.unmount()
+})
