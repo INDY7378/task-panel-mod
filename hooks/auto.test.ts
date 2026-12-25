@@ -194,7 +194,7 @@ test('通し：依頼で行が無いと添え、設定 checkReport がオンな�
   on('classic.Stop', () => ({}))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const r1 = await $.tool.call({ tool: 'SendMessage', to: 'local_w1', message: 'お願い' } as never) as { context?: readonly string[] }
-  expect((r1.context ?? []).join('')).toMatch(/係の行が見当たらない/)
+  expect((r1.context ?? []).join('')).toMatch(/その作業の行が見当たらない/)
   file = JSON.stringify({ tasks: [{ id: 'y', title: '係', status: 'doing', session: ME, worker: ['local_w1'], at: '2026-12-18T08:00:00Z' }] })
   const r2 = await $.tool.call({ tool: 'SendMessage', to: 'local_w1', message: 'お願い' } as never) as { context?: readonly string[] }
   expect((r2.context ?? []).join('')).toBe('')

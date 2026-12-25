@@ -135,8 +135,8 @@ test('見張り：止まった対応中・作業の確認待ち・同じ題を�
   }
   const p = problems(b, now)
   expect(p.has('live')).toBe(false)
-  expect(p.get('idle')?.[0]).toMatch(/止まっている対応中/)
-  expect(p.get('wk')?.[0]).toMatch(/係は止まっている/)
+  expect(p.get('idle')?.[0]).toMatch(/停止中の「対応中」/)
+  expect(p.get('wk')?.[0]).toMatch(/担当のセッションが停止中/)
   expect(p.get('chk')?.[0]).toMatch(/確認待ち/)
   expect(p.has('ok')).toBe(false)
   expect(p.get('d1')?.[0]).toMatch(/1 行にまとめる/)

@@ -131,27 +131,27 @@ async function lead($: EngineInterface): Promise<string> {
 function keepText(): string {
   return [
     '# タスク管理（task-panel-mod）',
-    `利用者は作業の一覧（${FILE}。相対の場所なら作業フォルダから）をパネルで見ている。このセッションで利用者に頼まれた作業は、1 回で終わる確認や調べ物（例：PR を見て）も含めて、必ずこの一覧に書いて管理する（あいさつや雑談だけは書かない）。1 回で終わった作業は、done と doneAt を付けて 1 行書けばよい。`,
-    `- 手を付ける前に、まず行を足してから作業を始める（1 回で終わる作業も、先に doing で書いてから。終わってから書くのは不可）。id は短く重ならない物、status は doing、owner はこのセッションの名前、session は "${MY_ID}"、pct・title・note も書く。`,
-    '- 黄色（動いている）はパネルが自動で決める。active は書かなくてよい。',
+    `利用者は作業の一覧（${FILE}。相対の場所なら作業フォルダから）をパネルで見ている。このセッションで利用者に依頼された作業は、1 回で終わる確認や調査（例：PR を見て）も含めて、必ずこの一覧に書いて管理する（あいさつや雑談だけは書かない）。1 回で終わった作業は、done と doneAt を付けた 1 行でよい。`,
+    `- 作業を始める前に、まず行を追加する（1 回で終わる作業も、先に doing で書く。終わってから書くのは不可）。id は短く重複しない値、status は doing、owner はこのセッションの名前、session は "${MY_ID}"、pct・title・note も書く。`,
+    '- 黄色（実行中）の表示はパネルが自動で決める。active は書かなくてよい。',
     '- priority は、利用者が「急ぎ」「最優先」と言えば high、「あとでいい」と言えば low、それ以外は必ず mid（自分の判断で high・low にしない）。',
-    '- 進んだとき・止まったとき：pct と note を直す。利用者の確認・答え待ちなら check、あえて止めるなら hold。終わったら done にし、doneAt に今の時刻（ISO）。',
-    '- 書くときは毎回ファイルを読み直し、自分の行だけを変える（ほかのセッションの行は消さない・変えない）。',
-    `- ほかのセッションから頼まれて動いているときは、頼んだ側が書くので、自分では行を足さない。ただし、頼まれた作業の行の worker（配列）に "${MY_ID}" が無ければ、そこだけ足す（ほかは変えない）。`,
-    '- 形・決まり：title は 15 文字以内、note は「何が済んで、次に何を待つか」を 30 文字くらいで。',
+    '- 進んだとき・止まったとき：pct と note を更新する。利用者の確認・回答を待つなら check、意図して止めるなら hold。終わったら done にし、doneAt に現在の時刻（ISO）を書く。',
+    '- 書くときは毎回ファイルを読み直し、自分の行だけを変更する（ほかのセッションの行は削除・変更しない）。',
+    `- ほかのセッションから依頼された作業は、依頼した側が行を書くので、自分では行を追加しない。ただし、その作業の行の worker（配列）に "${MY_ID}" が無ければ、それだけを追加する（ほかは変更しない）。`,
+    '- 書式：title は 15 文字以内、note は「何が済んで、次に何を待つか」を 30 文字程度で書く。',
   ].join(NL)
 }
 
 function firstRunText(): string {
   return [
-    '# タスク管理の最初の準備（task-panel-mod の mod を入れた直後の、1 回だけの頼み）',
-    `タスク管理のパネルが読む一覧のファイル（${FILE}。相対の場所なら作業フォルダから）が、まだありません。`,
+    '# タスク管理の最初の準備（task-panel-mod の mod をインストールした直後の、1 回だけの依頼）',
+    `タスク管理のパネルが読む一覧のファイル（${FILE}。相対の場所なら作業フォルダから）が、まだ無い。`,
     '次の返事では、利用者の話に答えたうえで、次のことを行う。',
-    '1. このフォルダの今の作業を洗い出す：git の状態・最近のコミット・TODO や FIXME・README や計画のメモ・この会話で出た話から、やりかけ・やる予定の作業を拾う。',
-    '2. 一覧のファイルを作る。形：{"doneHideMinutes":5,"tasks":[{"id","title","status","priority","pct","note"}]}。status は doing（対応中）・check（利用者の確認待ち）・hold（あえて止めている）・todo（未着手）・done（完了。doneAt に ISO の時刻）。priority は high・mid・low（ふだん mid）。pct は 0〜100。owner には、この作業を受け持つセッションの名前（アプリの左の一覧に出る名前。分からなければ利用者に聞く）を書く。title は 15 文字以内、note は「何が済んで、次に何を待つか」を 30 文字くらいで。',
-    '3. 拾った作業を短く見せ、足りない・ちがう物がないか利用者に聞く。',
-    '4. これから作業の状態が変わるたびに一覧を書きかえる決まりを、CLAUDE.md に足してよいか利用者に聞く（許可があれば足す）。',
-    '一覧のファイルができたら、この頼みは自動で消える。',
+    '1. このフォルダの現在の作業を洗い出す：git の状態・最近のコミット・TODO や FIXME・README や計画のメモ・この会話の内容から、途中の作業と予定の作業を抽出する。',
+    '2. 一覧のファイルを作る。形：{"doneHideMinutes":5,"tasks":[{"id","title","status","priority","pct","note"}]}。status は doing（対応中）・check（利用者の確認待ち）・hold（意図して保留）・todo（未着手）・done（完了。doneAt に ISO の時刻）。priority は high・mid・low（通常は mid）。pct は 0〜100。owner には、この作業を担当するセッションの名前（アプリの左の一覧に出る名前。分からなければ利用者に聞く）を書く。title は 15 文字以内、note は「何が済んで、次に何を待つか」を 30 文字程度で書く。',
+    '3. 抽出した作業を短く示し、不足や間違いがないか利用者に確認する。',
+    '4. これから作業の状態が変わるたびに一覧を更新する規定を、CLAUDE.md に追加してよいか利用者に確認する（許可があれば追加する）。',
+    '一覧のファイルを作成すると、この依頼は自動で表示されなくなる。',
   ].join(NL)
 }
 
@@ -434,10 +434,10 @@ export function problems(b: Board, now: number): Map<string, string[]> {
   for (const t of live) {
     // 番待ち（ブラウザの番待ちなど）は対応中のまま置く決まり（2026-12-06）。note に「待ち」があれば見ない
     if (t.status === 'doing' && b.act !== undefined && !isLive(t, b, now) && !rowIds(t).some(id => (b.act?.[id] ?? 0) > now - LIVE_MS || (b.bg?.[id] ?? 0) > now) && !/待ち/.test(t.note ?? '')) {
-      if (t.workers && t.workers.length > 0) add(t.id, '係は止まっている：係が動いていない（まだ動くなら note に何を待つかを書く）')
-      else add(t.id, '止まっている対応中：動いた印が無い（まだ動くなら note に何を待つかを書く）')
+      if (t.workers && t.workers.length > 0) add(t.id, '担当のセッションが停止中：動作の記録が無い（続ける予定なら、note に「〜待ち」の形で何を待つかを書く）')
+      else add(t.id, '停止中の「対応中」：動作の記録が無い（続ける予定なら、note に「〜待ち」の形で何を待つかを書く）')
     }
-    if (t.status === 'check' && t.note && WORK_NOTE.test(t.note)) add(t.id, '確認待ちは利用者が見る・決める・答える物だけ（係や自分の作業なら対応中・未着手へ）')
+    if (t.status === 'check' && t.note && WORK_NOTE.test(t.note)) add(t.id, '確認待ちは、利用者の確認・判断・回答が必要な行だけに使う（担当のセッションや自分の作業なら、対応中か未着手に変更する）')
   }
   for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
     const a = live[i]!, c = live[j]!
@@ -454,7 +454,7 @@ function fixText(b: Board, now: number): string {
     const why = probs.get(t.id)
     if (why && isMineRow(t)) lines.push(`- ${t.id}「${t.title}」（${LABEL[t.status]}）：${why.join('／')}`)
   }
-  return lines.length === 0 ? '' : ['', '## 一覧の見張り：直すべき行（このセッションの行。作業の前に直す）', ...lines.slice(0, 10)].join(NL)
+  return lines.length === 0 ? '' : ['', '## 一覧の点検：修正が必要な行（このセッションの行。作業の前に修正する）', ...lines.slice(0, 10)].join(NL)
 }
 
 function ownerOf(t: Task, b: Board): string {
@@ -635,7 +635,7 @@ const BOSS_IDS = ['b532b92d-ade4-47c1-b846-b49c8ec32ff7']
 const KEEP_MAX = 3
 /** 設定 keepGoing：係を途中で止めない仕組みを使うか（既定はオフ。まとめ役の id が上の決め打ちのため） */
 let KEEP_ON = false
-const KEEP_TEXT = '止まらず続けて。残りを最後まで。報告は途中で送ってよい（利用者への質問・答え待ち・全部済みなら、そう書いて終えてよい）'
+const KEEP_TEXT = '停止せずに、残りの作業を最後まで続ける。途中の報告は送ってよい（利用者への質問がある・答え待ち・全部完了のどれかなら、そう書いて終了してよい）'
 /**
  * ターンを終えようとした係を続けさせるか：受け持つ対応中の行があり、最後の文が「続きがある」言い方の時。
  * 同じ係で続けさせるのは、利用者や まとめ役から次の文が来るまでに KEEP_MAX 回まで
@@ -651,8 +651,8 @@ async function keepGoing($: EngineInterface, last: string | undefined): Promise<
   return KEEP_TEXT
 }
 /** 書き忘れの点検の文（2026-12-18） */
-const DELEGATE_TEXT = 'タスク管理：係に頼んだのに、一覧（自分の session の行）に その係の行が見当たらない。行を足すか、頼んだ行の worker に係の id（local_…）を足し、note を最新に'
-const REPORT_TEXT = 'タスク管理：報告・ペイントの答えを受けたのに、自分の行が書きかわっていない。終える前に、関係する行の status・pct・note（何が済んで、次に何を待つか）を最新に'
+const DELEGATE_TEXT = 'タスク管理：ほかのセッションかエージェントに作業を依頼したが、一覧（自分の session の行）に、その作業の行が見当たらない。行を追加するか、依頼した作業の行の worker に依頼先の id（local_…）を追加し、note を更新する'
+const REPORT_TEXT = 'タスク管理：報告かペイントの回答を受け取ったが、自分の行が更新されていない。終了する前に、関係する行の status・pct・note（何が済んで、次に何を待つか）を更新する'
 /** 報告を受けた番の、始まりの自分の行の印（無ければ点検しない） */
 let reportSig: string | undefined
 /** 設定 checkReport：報告を受けた番の点検を使うか（既定はオフ） */
@@ -739,7 +739,7 @@ export const register: Register = (on, options) => {
     // 報告・ペイントの答えを受けた番：自分の行の今の中身を覚え、終わりに比べる
     reportSig = undefined
     if (REPORT_ON && MY_ID !== '' && isReportTurn(e.text)) { try { reportSig = mySig(await rowsNow($), MY_ID) } catch {} }
-    const auto = cur && lastNew ? `${NL}- 今の行は ${cur}（終わったら done に。コミットに [task:${cur}]）` : ''
+    const auto = cur && lastNew ? `${NL}- 今の行は ${cur}（終わったら done にする。コミットのメッセージに [task:${cur}] を入れる）` : ''
     const note = NEEDS_INIT ? firstRunText() : keepText() + auto + fixText(await read($, board), await $.clock.now())
     try { if (cur) await load($) } catch {}
     return next({ ...e, context: [...(e.context ?? []), note] })
