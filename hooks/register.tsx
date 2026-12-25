@@ -601,6 +601,18 @@ function meterSvg(used: number, passed: number, proj: number | null, width: numb
   out.push('</svg>')
   return out.join('')
 }
+/** 進捗率の列：バーの上に数字（% なし）を重ねる。明るい画面でも読めるよう、白い字に暗い縁を付ける */
+const PCT_W = 32
+export function pctSvg(pct: number, dim: boolean): string {
+  const p = Math.max(0, Math.min(100, pct))
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PCT_W} 14" width="${PCT_W}" height="14"${dim ? ' opacity="0.6"' : ''}>`,
+    `<rect x="0.5" y="0.5" width="${PCT_W - 1}" height="13" rx="2.5" fill="#80808030" stroke="#80808080" stroke-width="1"/>`,
+    p > 0 ? `<rect x="1" y="1" width="${((PCT_W - 2) * p / 100).toFixed(1)}" height="12" rx="2" fill="${pctColor(p)}"/>` : '',
+    `<text x="${PCT_W / 2}" y="10.8" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.65" stroke-width="2" stroke-linejoin="round" paint-order="stroke">${p}</text>`,
+    '</svg>',
+  ].join('')
+}
 async function quoteAll($: EngineInterface, s: TaskStatus, list: Task[]): Promise<void> {
   try {
     const lines = list.map(t => `・${t.title}${t.pct !== undefined ? ` ${t.pct}%` : ''}${t.note ? `（${t.note}）` : ''}`).join(NL)
@@ -944,7 +956,7 @@ export const register: Register = (on, options) => {
     // 「確認済み」「戻す」の幅。メモを出しているときは、メモの分の幅を使う
     const okW = shown.some(t => t.status === 'check') ? 10 : shown.some(t => t.confirmed) ? 6 : 0
     // 1 行の題の幅：右の列（優先度・進捗率・メモ）の分を残して、列の幅に収める
-    const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? 6 : 0) + (showNote ? 13 : okW)
+    const restW = (isPri || isPct ? 2 : 0) + (isPri ? 3 : 0) + (isPct ? (Svg ? 5 : 3) : 0) + (showNote ? 13 : okW)
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
@@ -1028,10 +1040,12 @@ export const register: Register = (on, options) => {
                   </Box>
                 )}
                 {isPct && (
-                <Box width={6} flexShrink={0} justifyContent="flex-end">
-                  {t.pct !== undefined && (
-                    <Text color={pctColor(t.pct)} weight="semibold" tabular>{`${t.pct}%`}</Text>
-                  )}
+                <Box key={'pct-' + t.id} width={Svg ? undefined : 3} flexShrink={0} justifyContent="flex-end" alignItems="center">
+                  {t.pct !== undefined && (Svg ? (
+                    <Svg source={pctSvg(t.pct, t.status === 'done')} width={PCT_W} height={14} alt={`進捗率 ${t.pct}%`} />
+                  ) : (
+                    <Text color={pctColor(t.pct)} weight="semibold" tabular>{String(t.pct)}</Text>
+                  ))}
                 </Box>
                 )}
                 {/* メモは縮まらず右の物を押し出すので、ボタンはメモの前に置く */}

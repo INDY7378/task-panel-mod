@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { problems, boardText } from './register'
+import { problems, boardText, pctSvg } from './register'
 import type { Board } from '../types'
 import type { SessionContextBreakdown, RenderSurface, CommandRunInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
@@ -226,5 +226,20 @@ test('確認済み：確認待ちを完了へ移し、担当のセッション�
   await ui.press({ key: 'ok-k2' })
   expect(rows().k2!.status).toBe('done')
   expect(await say()).not.toContain('利用者がパネルで変更した行')
+  await ui.unmount()
+})
+
+test('進捗率：バーに % なしの数字を重ねる', async ($, on) => {
+  await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'doing', pct: 40 }] }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'opt-btn' })
+  await ui.press({ key: 'usage-btn' }) // 使用量のバーを消し、行のバーだけにする
+  const svg = await ui.find({ type: 'Svg' })
+  expect(svg?.props.source).toBe(pctSvg(40, false))
+  expect(svg?.props.alt).toBe('進捗率 40%')
+  expect(pctSvg(40, false)).toContain('>40</text>')
+  // 0 は塗りなし、100 は枠の中いっぱい
+  expect(pctSvg(0, false).match(/<rect/g)?.length).toBe(1)
+  expect(pctSvg(100, true)).toContain('width="30.0"')
   await ui.unmount()
 })
