@@ -1060,8 +1060,9 @@ export const register: Register = (on, options) => {
     const isHover = e.surface !== 'mobile'
     const noteW = lay.colW - rowTitleW - restW + (showNote ? 13 : 0) - 1
     const isCut = (text: string, w: number) => isHover && cells(text) * 1.1 > w
-    const tip = (text: string, side: 'left' | 'right') => (
-      <Box position="absolute" top={1.5} left={side === 'left' ? 0 : undefined} right={side === 'right' ? 0 : undefined} width={Math.max(10, Math.min(lay.colW - 4, Math.ceil(cells(text) * 1.15) + 3))} paddingX={1} backgroundColor={TIP_BG} display="none" hover={{ display: 'flex' }}>
+    // メモは、字の頭をメモの頭とそろえ（余白 1 マスの分だけ左から）、メモの欄の幅で折り返す
+    const tip = (text: string, at: 'title' | 'note') => (
+      <Box position="absolute" top={at === 'note' ? 1.05 : 1.2} left={at === 'note' ? -1 : 0} right={at === 'note' ? 0 : undefined} width={at === 'note' ? undefined : Math.max(10, Math.min(lay.colW - 4, Math.ceil(cells(text) * 1.15) + 3))} paddingX={1} backgroundColor={TIP_BG} display="none" hover={{ display: 'flex' }}>
         <Text color="#f2f2f2" size="footnote" wrap="wrap">{text}</Text>
       </Box>
     )
@@ -1143,7 +1144,7 @@ export const register: Register = (on, options) => {
                       {okButton(t)}
                     </Box>
                   )}
-                  {isCut(t.title, rowTitleW - (isUnder ? (isPct ? 5 : 1) : 2)) && tip(t.title, 'left')}
+                  {isCut(t.title, rowTitleW - (isUnder ? (isPct ? 5 : 1) : 2)) && tip(t.title, 'title')}
                 </Box>
                 {!isUnder && (isPri || isPct) && (
                 <Box key={'pct-' + t.id} flexDirection="row" marginLeft={1} flexShrink={0} alignItems="center">
@@ -1175,7 +1176,7 @@ export const register: Register = (on, options) => {
                     <Box width="100%" overflow="hidden">
                       <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
                     </Box>
-                    {isCut(t.note, noteW) && tip(t.note, 'right')}
+                    {isCut(t.note, noteW) && tip(t.note, 'note')}
                   </Box>
                 )}
               </Box>,
