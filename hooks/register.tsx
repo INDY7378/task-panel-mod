@@ -1054,14 +1054,14 @@ export const register: Register = (on, options) => {
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
 
-    // 欄に収まらない題・メモは、マウスを重ねた間だけ行の上に全文を出す（字の幅は概算なので、切れそうな物には広めに出す）
-    // 下に出すと一覧の最後の行がパネルの外へ切れるので、上に出す。key 付きの箱の中に置く
+    // 欄に収まらない題・メモは、マウスを重ねた間だけ行の下に全文を出す（字の幅は概算なので、切れそうな物には広めに出す）
+    // key 付きの箱の中に置く。下の行に隠れないよう、一覧は下の行から順に書いて逆向きに並べる（後に書いた物ほど手前に描かれる）
     const TIP_BG = '#2b3040'
     const isHover = e.surface !== 'mobile'
     const noteW = lay.colW - rowTitleW - restW + (showNote ? 13 : 0) - 1
     const isCut = (text: string, w: number) => isHover && cells(text) * 1.1 > w
     const tip = (text: string, side: 'left' | 'right') => (
-      <Box position="absolute" bottom={1.5} left={side === 'left' ? 0 : undefined} right={side === 'right' ? 0 : undefined} width={Math.max(10, Math.min(lay.colW - 4, Math.ceil(cells(text) * 1.15) + 3))} paddingX={1} backgroundColor={TIP_BG} display="none" hover={{ display: 'flex' }}>
+      <Box position="absolute" top={1.5} left={side === 'left' ? 0 : undefined} right={side === 'right' ? 0 : undefined} width={Math.max(10, Math.min(lay.colW - 4, Math.ceil(cells(text) * 1.15) + 3))} paddingX={1} backgroundColor={TIP_BG} display="none" hover={{ display: 'flex' }}>
         <Text color="#f2f2f2" size="footnote" wrap="wrap">{text}</Text>
       </Box>
     )
@@ -1088,34 +1088,12 @@ export const register: Register = (on, options) => {
     )
 
     // 状態ごとのまとまり：見出しは色つき、行は 1 行（左に色の線・題は白・メモは右に薄く）
+    const inOrder = <T,>(xs: T[]): T[] => (lay.wide ? xs : [...xs].reverse())
     const list = (
-      <Box flexDirection={lay.wide ? 'row' : 'column'} flexWrap={lay.wide ? 'wrap' : undefined} columnGap={lay.wide ? COL_GAP : undefined} rowGap={isBySes ? 'xs' : 1}>
+      <Box flexDirection={lay.wide ? 'row' : 'column-reverse'} justifyContent={lay.wide ? undefined : 'flex-end'} flexWrap={lay.wide ? 'wrap' : undefined} columnGap={lay.wide ? COL_GAP : undefined} rowGap={isBySes ? 'xs' : 1}>
         {shown.length === 0 && <Text dimColor size="footnote">作業なし</Text>}
-        {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map((g, gi) => (
-          <Box key={g.key} flexDirection="column" width={lay.wide ? lay.colW : undefined} flexShrink={0}>
-            {g.s === undefined ? (
-            // セッションの区切り：線と空きの行の代わりに、見出しの行を帯にする
-            <Box key={'sbar-' + g.o} flexDirection="row" gap={1} paddingX={1} alignItems="center" backgroundColor={e.surface === 'terminal' ? 'userMessageBackground' : 'promptBorder'}>
-              <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>
-                <Text weight="semibold" size="caption">{`${foldList.includes(g.o) ? '▸' : '▾'} ${g.o}`}</Text>
-              </Button>
-              <Text dimColor size="caption">{g.n}</Text>
-            </Box>
-            ) : (
-            <Box flexDirection="row" gap={1} marginBottom={0}>
-              <Button key={"all-" + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s!, g.list)}>
-                <Text color={COLOR[g.s!]} size="caption" weight="semibold">{LABEL[g.s!]}</Text>
-              </Button>
-              <Text dimColor size="caption">{g.list.length}</Text>
-              {g.s === 'done' && !isHide && (
-                <Box key="seen-box">
-                  <Button key="seen-btn" plain hover={{ underline: true }} onPress={() => markSeen($, g.list)}>
-                    <Text color="#4a90d9" size="caption">既読</Text>
-                  </Button>
-                </Box>
-              )}
-            </Box>
-            )}
+        {inOrder((isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length })))).map((g, gi) => (
+          <Box key={g.key} flexDirection="column-reverse" justifyContent="flex-end" width={lay.wide ? lay.colW : undefined} flexShrink={0}>
             {g.list.flatMap((t, i) => [
               (g.s === undefined && (i === 0 || g.list[i - 1]?.status !== t.status)) ? (
                 <Box key={'sh-' + t.id} flexDirection="row" gap={1}>
@@ -1201,7 +1179,30 @@ export const register: Register = (on, options) => {
                   </Box>
                 )}
               </Box>,
-            ])}
+            ]).reverse()}
+            {g.s === undefined ? (
+            // セッションの区切り：線と空きの行の代わりに、見出しの行を帯にする
+            <Box key={'sbar-' + g.o} flexDirection="row" gap={1} paddingX={1} alignItems="center" backgroundColor={e.surface === 'terminal' ? 'userMessageBackground' : 'promptBorder'}>
+              <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>
+                <Text weight="semibold" size="caption">{`${foldList.includes(g.o) ? '▸' : '▾'} ${g.o}`}</Text>
+              </Button>
+              <Text dimColor size="caption">{g.n}</Text>
+            </Box>
+            ) : (
+            <Box flexDirection="row" gap={1} marginBottom={0}>
+              <Button key={"all-" + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s!, g.list)}>
+                <Text color={COLOR[g.s!]} size="caption" weight="semibold">{LABEL[g.s!]}</Text>
+              </Button>
+              <Text dimColor size="caption">{g.list.length}</Text>
+              {g.s === 'done' && !isHide && (
+                <Box key="seen-box">
+                  <Button key="seen-btn" plain hover={{ underline: true }} onPress={() => markSeen($, g.list)}>
+                    <Text color="#4a90d9" size="caption">既読</Text>
+                  </Button>
+                </Box>
+              )}
+            </Box>
+            )}
           </Box>
         ))}
       </Box>

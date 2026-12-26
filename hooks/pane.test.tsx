@@ -384,6 +384,10 @@ test('ツールチップ：欄に収まらないメモと題だけに付く', as
   expect(a).toContain('"position":"absolute"')
   expect(await ui.findAll({ type: 'Text', text: long })).toHaveLength(2) // 行の字とツールチップ
   expect(a).toContain('"hover":{"display":"flex"}')
+  expect(a).toContain('"top":1.5')
+  // 下の行ほど先に書く（ツールチップが下の行の手前に描かれる）
+  const keys = (await ui.findAll({ type: 'Button' })).map(x => String(x.key ?? x.props.key)).filter(k => k.startsWith('q-'))
+  expect(keys).toEqual(['q-p2', 'q-p1'])
   expect(JSON.stringify(await ui.find({ key: 'note-p2' }))).not.toContain('"position":"absolute"')
   expect(JSON.stringify(await ui.find({ key: 'pct-p1' }))).not.toContain('"position":"absolute"')
   await ui.unmount()
