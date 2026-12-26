@@ -657,26 +657,25 @@ export function meterSvg(used: number, passed: number, proj: number | null, widt
 }
 /** 下線バーの形の行の頭：状態の色の線と、優先度のマス */
 const LINE_W = 3
-const HEAD_H = 24
+const HEAD_H = 20
 export function headSvg(status: TaskStatus, pri: Priority | undefined, dim: boolean): string {
   const w = LINE_W + (pri ? PRI_W : 0)
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${HEAD_H}" width="${w}" height="${HEAD_H}"${dim ? ' opacity="0.6"' : ''}>`,
     pri ? `<rect x="${LINE_W}" width="${PRI_W}" height="${HEAD_H}" fill="${PRI_FILL[pri]}"/>` : '',
     `<rect width="${LINE_W}" height="${HEAD_H}" fill="${COLOR[status]}"/>`,
-    pri ? `<text x="${LINE_W + PRI_W / 2}" y="16" text-anchor="middle" font-family="Segoe UI, Yu Gothic UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.65" stroke-width="2" stroke-linejoin="round" paint-order="stroke">${PRI_LABEL[pri]}</text>` : '',
+    pri ? `<text x="${LINE_W + PRI_W / 2}" y="14" text-anchor="middle" font-family="Segoe UI, Yu Gothic UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.65" stroke-width="2" stroke-linejoin="round" paint-order="stroke">${PRI_LABEL[pri]}</text>` : '',
     '</svg>',
   ].join('')
 }
-/** 下線バーの形の進捗率：題の下の細いバー。数字（% なし）はバーの中の右端 */
-const UNDER_H = 9
+/** 下線バーの形の進捗率：題の下の細いバー。数字は題の行の右端（バーの上）に字で出す */
+const UNDER_H = 3
 export function underSvg(pct: number | undefined, w: number, dim: boolean): string {
   const p = Math.max(0, Math.min(100, pct ?? 0))
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${UNDER_H}" width="${w}" height="${UNDER_H}"${dim ? ' opacity="0.6"' : ''}>`,
-    `<rect width="${w}" height="${UNDER_H}" fill="#80808040"/>`,
+    `<rect width="${w}" height="${UNDER_H}" fill="#80808050"/>`,
     p > 0 ? `<rect width="${(w * p / 100).toFixed(1)}" height="${UNDER_H}" fill="${pctColor(p)}"/>` : '',
-    pct !== undefined ? `<text x="${w - 3}" y="7.7" text-anchor="end" font-family="Segoe UI, system-ui, sans-serif" font-size="9" font-weight="700" fill="#ffffff" stroke="#000000" stroke-opacity="0.7" stroke-width="1.8" stroke-linejoin="round" paint-order="stroke">${p}</text>` : '',
     '</svg>',
   ].join('')
 }
@@ -1133,12 +1132,21 @@ export const register: Register = (on, options) => {
                   </Box>
                 )}
                 <Box key={(isUnder ? 'pct-' : 'title-') + t.id} flexDirection="column" width={cols ? rowTitleW : t.status === 'check' || t.confirmed ? Math.max(12, lay.colW - okW) : undefined} flexGrow={cols || t.status === 'check' || t.confirmed ? 0 : 1} flexShrink={0}>
+                  <Box flexDirection="row" alignItems="flex-end">
+                  <Box flexGrow={1} flexShrink={1} width={isUnder && isPct ? rowTitleW - 4 : undefined}>
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
                       {isUnder ? ' ' : <Text color={COLOR[t.status]}>▎</Text>}
                       <Text dimColor={t.status === 'done' || (!isLive(t, b, nowR) && isStale(t, b, nowR))} color={isLive(t, b, nowR) ? COLOR.doing : undefined} weight={isLive(t, b, nowR) ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
+                  </Box>
+                  {isUnder && isPct && (
+                    <Box key={'num-' + t.id} width={4} flexShrink={0} justifyContent="flex-end">
+                      {t.pct !== undefined && <Text dimColor size="caption" tabular>{String(t.pct)}</Text>}
+                    </Box>
+                  )}
+                  </Box>
                   {isUnder && isPct && Svg && <Svg source={underSvg(t.pct, underW, t.status === 'done')} width={underW} height={UNDER_H} alt={t.pct !== undefined ? `進捗率 ${t.pct}%` : '進捗率なし'} />}
                   {/* 幅を決めておかないと、バーの幅で字が折り返す */}
                   {isUnder && okOver && (t.status === 'check' || t.confirmed) && (
