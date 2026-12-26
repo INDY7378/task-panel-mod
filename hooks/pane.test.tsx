@@ -318,7 +318,7 @@ test('コンテキストの帯に、自動圧縮が始まる位置を出す', as
   await ui.unmount()
 })
 
-test('セッション別：まとまりの間に水平線を出さない', async ($, on) => {
+test('セッション別：水平線の代わりに、見出しの行を帯にする', async ($, on) => {
   await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'doing', owner: '甲' }, { id: 'p2', title: '別の作業', status: 'doing', owner: '乙' }] }) })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   if (!(await ui.find({ key: 'fold-甲' }))) {
@@ -328,5 +328,6 @@ test('セッション別：まとまりの間に水平線を出さない', async
   expect(await ui.find({ key: 'fold-甲' })).toBeTruthy()
   expect(await ui.find({ key: 'fold-乙' })).toBeTruthy()
   expect(await ui.find({ text: /─/ })).toBeUndefined()
+  expect((await ui.find({ key: 'sbar-乙' }))?.props.backgroundColor).toBe('promptBorder')
   await ui.unmount()
 })

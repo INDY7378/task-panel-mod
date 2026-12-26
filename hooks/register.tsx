@@ -1052,12 +1052,13 @@ export const register: Register = (on, options) => {
 
     // 状態ごとのまとまり：見出しは色つき、行は 1 行（左に色の線・題は白・メモは右に薄く）
     const list = (
-      <Box flexDirection={lay.wide ? 'row' : 'column'} flexWrap={lay.wide ? 'wrap' : undefined} columnGap={lay.wide ? COL_GAP : undefined} rowGap={1}>
+      <Box flexDirection={lay.wide ? 'row' : 'column'} flexWrap={lay.wide ? 'wrap' : undefined} columnGap={lay.wide ? COL_GAP : undefined} rowGap={isBySes ? 'xs' : 1}>
         {shown.length === 0 && <Text dimColor size="footnote">作業なし</Text>}
         {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map((g, gi) => (
           <Box key={g.key} flexDirection="column" width={lay.wide ? lay.colW : undefined} flexShrink={0}>
             {g.s === undefined ? (
-            <Box flexDirection="row" gap={1} marginBottom={0}>
+            // セッションの区切り：線と空きの行の代わりに、見出しの行を帯にする
+            <Box key={'sbar-' + g.o} flexDirection="row" gap={1} paddingX={1} alignItems="center" backgroundColor={e.surface === 'terminal' ? 'userMessageBackground' : 'promptBorder'}>
               <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>
                 <Text weight="semibold" size="caption">{`${foldList.includes(g.o) ? '▸' : '▾'} ${g.o}`}</Text>
               </Button>
