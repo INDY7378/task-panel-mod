@@ -668,16 +668,11 @@ export function headSvg(status: TaskStatus, pri: Priority | undefined, dim: bool
     '</svg>',
   ].join('')
 }
-/** 下線バーの形の進捗率：題の下の細いバー。数字は題の行の右端（バーの上）に字で出す */
-const UNDER_H = 3
-export function underSvg(pct: number | undefined, w: number, dim: boolean): string {
-  const p = Math.max(0, Math.min(100, pct ?? 0))
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${UNDER_H}" width="${w}" height="${UNDER_H}"${dim ? ' opacity="0.6"' : ''}>`,
-    `<rect width="${w}" height="${UNDER_H}" fill="#80808050"/>`,
-    p > 0 ? `<rect width="${(w * p / 100).toFixed(1)}" height="${UNDER_H}" fill="${pctColor(p)}"/>` : '',
-    '</svg>',
-  ].join('')
+/** 下線バーの塗りの色。完了は灰に寄せて薄く見せる */
+export function underColor(pct: number, dim: boolean): string {
+  const c = pctColor(pct)
+  if (!dim) return c
+  return '#' + [1, 3, 5].map(i => Math.round((parseInt(c.slice(i, i + 2), 16) + 0x70) / 2).toString(16).padStart(2, '0')).join('')
 }
 /** 優先度と進捗率の列：左に優先度のマス、右にバーと数字（% なし）を 1 つの絵にまとめる。明るい画面でも読めるよう、白い字に暗い縁を付ける */
 const PCT_W = 32
@@ -1058,7 +1053,6 @@ export const register: Register = (on, options) => {
     const restW = isUnder ? (isPri ? 3 : 1) + (showNote ? 13 : okW) : (isPri || isPct ? 2 : 0) + (isPri ? (Svg ? 2 : 3) : 0) + (isPct ? (Svg ? 5 : 3) : 0) + (showNote ? 13 : okW)
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
-    const underW = Math.round(rowTitleW * 7) // 1 マスはおよそ 7 ピクセル
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
@@ -1136,7 +1130,7 @@ export const register: Register = (on, options) => {
                   <Box flexGrow={1} flexShrink={1} width={isUnder && isPct ? rowTitleW - 4 : undefined}>
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
-                      {isUnder ? ' ' : <Text color={COLOR[t.status]}>▎</Text>}
+                      {!isUnder && <Text color={COLOR[t.status]}>▎</Text>}
                       <Text dimColor={t.status === 'done' || (!isLive(t, b, nowR) && isStale(t, b, nowR))} color={isLive(t, b, nowR) ? COLOR.doing : undefined} weight={isLive(t, b, nowR) ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
@@ -1147,7 +1141,12 @@ export const register: Register = (on, options) => {
                     </Box>
                   )}
                   </Box>
-                  {isUnder && isPct && Svg && <Svg source={underSvg(t.pct, underW, t.status === 'done')} width={underW} height={UNDER_H} alt={t.pct !== undefined ? `進捗率 ${t.pct}%` : '進捗率なし'} />}
+                  {/* 1 マスの幅は画面の字で変わるので、絵でなく箱で描き、欄の幅に対する割合で塗る */}
+                  {isUnder && isPct && (
+                    <Box key={'under-' + t.id} flexDirection="row" width="100%" height={0.2} flexShrink={0} backgroundColor="promptBorder">
+                      {t.pct !== undefined && t.pct > 0 && <Box width={`${Math.round(Math.min(100, t.pct))}%`} height={0.2} backgroundColor={underColor(t.pct, t.status === 'done')} />}
+                    </Box>
+                  )}
                   {/* 幅を決めておかないと、バーの幅で字が折り返す */}
                   {isUnder && okOver && (t.status === 'check' || t.confirmed) && (
                     <Box position="absolute" top={0} right={0} width={t.confirmed ? 5 : 8} justifyContent="center" backgroundColor="#1f4e79" display="none" hover={{ display: 'flex' }}>

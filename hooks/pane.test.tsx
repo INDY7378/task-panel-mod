@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { problems, boardText, badgeSvg, headSvg, underSvg, meterSvg, meterH } from './register'
+import { problems, boardText, badgeSvg, headSvg, underColor, meterSvg, meterH } from './register'
 import type { Board } from '../types'
 import type { SessionContextBreakdown, RenderSurface, CommandRunInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
@@ -360,7 +360,8 @@ test('下線バー：優先度は行の頭、進捗率は題の下。切ると�
   expect(head).toContain('優先度 高')
   expect(head).not.toContain('進捗率')
   const col = JSON.stringify(await ui.find({ key: 'pct-p1' }))
-  expect(col).toContain('進捗率 40%')
+  expect((await ui.find({ key: 'under-p1' }))?.props.width).toBe('100%')
+  expect(JSON.stringify(await ui.find({ key: 'under-p1' }))).toContain('"40%"')
   expect(col).toContain('q-p1')
   expect(JSON.stringify(await ui.find({ key: 'num-p1' }))).toContain('"40"')
   expect(col).toContain('ok-p1')
@@ -370,6 +371,6 @@ test('下線バー：優先度は行の頭、進捗率は題の下。切ると�
   expect(JSON.stringify(await ui.find({ key: 'pct-p1' }))).toContain('優先度 高・進捗率 40%')
   await ui.unmount()
   expect(headSvg('check', undefined, false)).not.toContain('<text')
-  expect(underSvg(50, 200, false)).toContain('width="100.0"')
-  expect(underSvg(undefined, 200, false).match(/<rect/g)?.length).toBe(1)
+  expect(underColor(50, true)).toMatch(/^#[0-9a-f]{6}$/)
+  expect(underColor(50, true)).not.toBe(underColor(50, false))
 })
