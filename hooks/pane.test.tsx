@@ -238,6 +238,7 @@ test('優先度と進捗率：1 つのバーにまとめ、区切りの線を出
   expect(svg?.props.source).toBe(badgeSvg(40, 'high', false))
   expect(svg?.props.width).toBe(48)
   expect(svg?.props.alt).toBe('優先度 高・進捗率 40%')
+  expect((await ui.find({ key: 'note-p1' }))?.props.marginLeft).toBe(1)
   expect(await ui.find({ text: /│/ })).toBeUndefined()
   // 片方を切ると、残りの分の幅だけになる
   await ui.press({ key: 'pri-btn' })

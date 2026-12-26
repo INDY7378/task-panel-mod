@@ -1125,9 +1125,10 @@ export const register: Register = (on, options) => {
                     {okButton(t)}
                   </Box>
                 )}
-                {showNote && <Text dimColor>{isPri || isPct ? ' ' : '│ '}</Text>}
+                {showNote && !isPri && !isPct && <Text dimColor>│ </Text>}
                 {showNote && t.note && (
-                  <Box flexGrow={1} flexShrink={1}>
+                  // 空白の字だけでは画面で詰まるので、余白で離す
+                  <Box key={'note-' + t.id} flexGrow={1} flexShrink={1} marginLeft={isPri || isPct ? 1 : 0}>
                     <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
                   </Box>
                 )}
