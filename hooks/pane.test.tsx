@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { problems, boardText, badgeSvg, meterSvg, meterH } from './register'
+import { problems, boardText, badgeSvg, headSvg, underSvg, meterSvg, meterH } from './register'
 import type { Board } from '../types'
 import type { SessionContextBreakdown, RenderSurface, CommandRunInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
@@ -233,6 +233,7 @@ test('優先度と進捗率：1 つのバーにまとめ、区切りの線を出
   await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'doing', pct: 40, priority: 'high', note: 'メモ' }] }) })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'opt-btn' })
+  await ui.press({ key: 'under-btn' }) // 題の右に並べる形
   await ui.press({ key: 'usage-btn' }) // 使用量のバーを消し、行のバーだけにする
   const svg = await ui.find({ type: 'Svg' })
   expect(svg?.props.source).toBe(badgeSvg(40, 'high', false))
@@ -350,4 +351,24 @@ test('入力欄の上：状態の区切りは線でなく、見出しの色', as
   expect(await ui.find({ text: /─/ })).toBeUndefined()
   await ui.unmount()
   await p.unmount()
+})
+
+test('下線バー：優先度は行の頭、進捗率は題の下。切ると題の右のバーに戻る', async ($, on) => {
+  await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'check', pct: 40, priority: 'high', note: 'メモ' }] }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const head = JSON.stringify(await ui.find({ key: 'head-p1' }))
+  expect(head).toContain('優先度 高')
+  expect(head).not.toContain('進捗率')
+  const col = JSON.stringify(await ui.find({ key: 'pct-p1' }))
+  expect(col).toContain('進捗率 40%')
+  expect(col).toContain('q-p1')
+  expect(col).toContain('ok-p1')
+  await ui.press({ key: 'opt-btn' })
+  await ui.press({ key: 'under-btn' })
+  expect(await ui.find({ key: 'head-p1' })).toBeUndefined()
+  expect(JSON.stringify(await ui.find({ key: 'pct-p1' }))).toContain('優先度 高・進捗率 40%')
+  await ui.unmount()
+  expect(headSvg('check', undefined, false)).not.toContain('<text')
+  expect(underSvg(50, 200, false)).toContain('width="100.0"')
+  expect(underSvg(undefined, 200, false)).not.toContain('<text')
 })

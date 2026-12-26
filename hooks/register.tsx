@@ -27,6 +27,8 @@ const autoHide = atom({ plugin: 'task-panel-mod', key: 'autoHide' } as const, fa
 const showPri = atom({ plugin: 'task-panel-mod', key: 'showPri' } as const, true, { shape: 'pri-1' })
 const showPct = atom({ plugin: 'task-panel-mod', key: 'showPct' } as const, true, { shape: 'pct-1' })
 const showCount = atom({ plugin: 'task-panel-mod', key: 'showCount' } as const, true, { shape: 'count-1' })
+/** 行の形：入りは、優先度を行の頭・進捗率を題の下線にする。切りは、題の右に優先度と進捗率のバーを並べる */
+const underBar = atom({ plugin: 'task-panel-mod', key: 'underBar' } as const, true, { shape: 'under-1' })
 const showUsage = atom({ plugin: 'task-panel-mod', key: 'showUsage' } as const, true, { shape: 'usage-show-1' })
 const band = atom({ plugin: 'task-panel-mod', key: 'band' } as const, false, { shape: 'band-1' })
 const bandPick = atom({ plugin: 'task-panel-mod', key: 'bandPick' } as const, '' as TaskStatus | '', { shape: 'pick-1' })
@@ -182,8 +184,8 @@ function firstRunText(): string {
 }
 
 // ボタンの入り切りは $.store に残し、次に開くセッションもその設定で始める（初めの値は最初の 1 回だけ）
-type PrefKey = 'showPri' | 'showPct' | 'note' | 'band' | 'mine' | 'bySession' | 'autoHide' | 'showOpts' | 'showCount' | 'showUsage'
-const PREF_KEYS: PrefKey[] = ['showPri', 'showPct', 'note', 'band', 'mine', 'bySession', 'autoHide', 'showOpts', 'showCount', 'showUsage']
+type PrefKey = 'showPri' | 'showPct' | 'note' | 'band' | 'mine' | 'bySession' | 'autoHide' | 'showOpts' | 'showCount' | 'showUsage' | 'underBar'
+const PREF_KEYS: PrefKey[] = ['showPri', 'showPct', 'note', 'band', 'mine', 'bySession', 'autoHide', 'showOpts', 'showCount', 'showUsage', 'underBar']
 
 // 検査が読めるよう、atom ごとに書き分ける（f が undefined なら今の値を返すだけ）
 async function setPref($: EngineInterface, k: PrefKey, f?: (x: boolean) => boolean): Promise<boolean> {
@@ -198,6 +200,7 @@ async function setPref($: EngineInterface, k: PrefKey, f?: (x: boolean) => boole
     case 'autoHide': return update($, autoHide, g)
     case 'showOpts': return update($, showOpts, g)
     case 'showCount': return update($, showCount, g)
+    case 'underBar': return update($, underBar, g)
     case 'showUsage': return update($, showUsage, g)
   }
 }
@@ -652,6 +655,31 @@ export function meterSvg(used: number, passed: number, proj: number | null, widt
   out.push('</svg>')
   return out.join('')
 }
+/** 下線バーの形の行の頭：状態の色の線と、優先度のマス */
+const LINE_W = 3
+const HEAD_H = 24
+export function headSvg(status: TaskStatus, pri: Priority | undefined, dim: boolean): string {
+  const w = LINE_W + (pri ? PRI_W : 0)
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${HEAD_H}" width="${w}" height="${HEAD_H}"${dim ? ' opacity="0.6"' : ''}>`,
+    pri ? `<rect x="${LINE_W}" width="${PRI_W}" height="${HEAD_H}" fill="${PRI_FILL[pri]}"/>` : '',
+    `<rect width="${LINE_W}" height="${HEAD_H}" fill="${COLOR[status]}"/>`,
+    pri ? `<text x="${LINE_W + PRI_W / 2}" y="16" text-anchor="middle" font-family="Segoe UI, Yu Gothic UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.65" stroke-width="2" stroke-linejoin="round" paint-order="stroke">${PRI_LABEL[pri]}</text>` : '',
+    '</svg>',
+  ].join('')
+}
+/** 下線バーの形の進捗率：題の下の細いバー。数字（% なし）はバーの中の右端 */
+const UNDER_H = 9
+export function underSvg(pct: number | undefined, w: number, dim: boolean): string {
+  const p = Math.max(0, Math.min(100, pct ?? 0))
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${UNDER_H}" width="${w}" height="${UNDER_H}"${dim ? ' opacity="0.6"' : ''}>`,
+    `<rect width="${w}" height="${UNDER_H}" fill="#80808040"/>`,
+    p > 0 ? `<rect width="${(w * p / 100).toFixed(1)}" height="${UNDER_H}" fill="${pctColor(p)}"/>` : '',
+    pct !== undefined ? `<text x="${w - 3}" y="7.7" text-anchor="end" font-family="Segoe UI, system-ui, sans-serif" font-size="9" font-weight="700" fill="#ffffff" stroke="#000000" stroke-opacity="0.7" stroke-width="1.8" stroke-linejoin="round" paint-order="stroke">${p}</text>` : '',
+    '</svg>',
+  ].join('')
+}
 /** 優先度と進捗率の列：左に優先度のマス、右にバーと数字（% なし）を 1 つの絵にまとめる。明るい画面でも読めるよう、白い字に暗い縁を付ける */
 const PCT_W = 32
 const PRI_W = 16
@@ -998,6 +1026,8 @@ export const register: Register = (on, options) => {
     const isMine = await read($, mine)
     const isPct = await read($, showPct)
     const isCount = await read($, showCount)
+    const isUnderOn = await read($, underBar)
+    const isUnder = isUnderOn && Svg !== undefined && (isPri || isPct)
     const isUsage = await read($, showUsage)
     const cols = showNote || isPri || isPct
     const shown = visible(b, await $.clock.now(), await read($, autoHide), await read($, seen), await read($, mine))
@@ -1026,8 +1056,10 @@ export const register: Register = (on, options) => {
     )
     const okW = okOver ? 0 : shown.some(t => t.status === 'check') ? 10 : shown.some(t => t.confirmed) ? 6 : 0
     // 1 行の題の幅：右の列（優先度・進捗率・メモ）の分を残して、列の幅に収める
-    const restW = (isPri || isPct ? 2 : 0) + (isPri ? (Svg ? 2 : 3) : 0) + (isPct ? (Svg ? 5 : 3) : 0) + (showNote ? 13 : okW)
+    const restW = isUnder ? (isPri ? 3 : 1) + (showNote ? 13 : okW) : (isPri || isPct ? 2 : 0) + (isPri ? (Svg ? 2 : 3) : 0) + (isPct ? (Svg ? 5 : 3) : 0) + (showNote ? 13 : okW)
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
+
+    const underW = Math.round(rowTitleW * 7) // 1 マスはおよそ 7 ピクセル
 
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
@@ -1094,16 +1126,28 @@ export const register: Register = (on, options) => {
                   )}
                 </Box>
               ) : null,
-              <Box key={t.id} flexDirection="row" gap={0}>
-                <Box width={cols ? rowTitleW : t.status === 'check' || t.confirmed ? Math.max(12, lay.colW - okW) : undefined} flexGrow={cols || t.status === 'check' || t.confirmed ? 0 : 1} flexShrink={0}>
+              <Box key={t.id} flexDirection="row" gap={0} alignItems={isUnder ? 'center' : undefined}>
+                {isUnder && Svg && (
+                  <Box key={'head-' + t.id} flexShrink={0}>
+                    <Svg source={headSvg(t.status, isPri ? t.priority ?? 'mid' : undefined, t.status === 'done')} width={LINE_W + (isPri ? PRI_W : 0)} height={HEAD_H} alt={isPri ? `優先度 ${PRI_LABEL[t.priority ?? 'mid']}` : LABEL[t.status]} />
+                  </Box>
+                )}
+                <Box key={(isUnder ? 'pct-' : 'title-') + t.id} flexDirection="column" width={cols ? rowTitleW : t.status === 'check' || t.confirmed ? Math.max(12, lay.colW - okW) : undefined} flexGrow={cols || t.status === 'check' || t.confirmed ? 0 : 1} flexShrink={0}>
                   <Button key={"q-" + t.id} plain hover={{ underline: true }} onPress={() => quote($, t)}>
                     <Text wrap="truncate-end">
-                      <Text color={COLOR[t.status]}>▎</Text>
+                      {isUnder ? ' ' : <Text color={COLOR[t.status]}>▎</Text>}
                       <Text dimColor={t.status === 'done' || (!isLive(t, b, nowR) && isStale(t, b, nowR))} color={isLive(t, b, nowR) ? COLOR.doing : undefined} weight={isLive(t, b, nowR) ? 'semibold' : undefined}>{t.title}</Text>
                     </Text>
                   </Button>
+                  {isUnder && isPct && Svg && <Svg source={underSvg(t.pct, underW, t.status === 'done')} width={underW} height={UNDER_H} alt={t.pct !== undefined ? `進捗率 ${t.pct}%` : '進捗率なし'} />}
+                  {/* 幅を決めておかないと、バーの幅で字が折り返す */}
+                  {isUnder && okOver && (t.status === 'check' || t.confirmed) && (
+                    <Box position="absolute" top={0} right={0} width={t.confirmed ? 5 : 8} justifyContent="center" backgroundColor="#1f4e79" display="none" hover={{ display: 'flex' }}>
+                      {okButton(t)}
+                    </Box>
+                  )}
                 </Box>
-                {(isPri || isPct) && (
+                {!isUnder && (isPri || isPct) && (
                 <Box key={'pct-' + t.id} flexDirection="row" marginLeft={1} flexShrink={0} alignItems="center">
                   {Svg ? (
                     <Svg source={badgeSvg(isPct ? t.pct : null, isPri ? t.priority ?? 'mid' : undefined, t.status === 'done')} width={(isPri ? PRI_W : 0) + (isPct ? PCT_W : 0)} height={14} alt={[isPri ? `優先度 ${PRI_LABEL[t.priority ?? 'mid']}` : '', isPct && t.pct !== undefined ? `進捗率 ${t.pct}%` : ''].filter(Boolean).join('・') || '進捗率なし'} />
@@ -1212,6 +1256,7 @@ export const register: Register = (on, options) => {
         <Button key="count-btn" variant="secondary" onPress={() => togglePref($, 'showCount')}><Text color={isCount ? ON_COLOR : undefined} dimColor={!isCount} weight={isCount ? 'semibold' : undefined}>件数</Text></Button>
         <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
         <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
+        <Button key="under-btn" variant="secondary" onPress={() => togglePref($, 'underBar')}><Text color={isUnderOn ? ON_COLOR : undefined} dimColor={!isUnderOn} weight={isUnderOn ? 'semibold' : undefined}>下線バー</Text></Button>
         <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>メモ</Text></Button>
         <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了の自動非表示</Text></Button>
         <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション別</Text></Button>
