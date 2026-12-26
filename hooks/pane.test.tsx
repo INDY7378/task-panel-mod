@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { problems, boardText, pctSvg, meterSvg, meterH } from './register'
+import { problems, boardText, badgeSvg, meterSvg, meterH } from './register'
 import type { Board } from '../types'
 import type { SessionContextBreakdown, RenderSurface, CommandRunInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
@@ -229,19 +229,29 @@ test('確認済み：確認待ちを完了へ移し、担当のセッション�
   await ui.unmount()
 })
 
-test('進捗率：バーに % なしの数字を重ねる', async ($, on) => {
-  await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'doing', pct: 40 }] }) })
+test('優先度と進捗率：1 つのバーにまとめ、区切りの線を出さない', async ($, on) => {
+  await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'doing', pct: 40, priority: 'high', note: 'メモ' }] }) })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.press({ key: 'opt-btn' })
   await ui.press({ key: 'usage-btn' }) // 使用量のバーを消し、行のバーだけにする
   const svg = await ui.find({ type: 'Svg' })
-  expect(svg?.props.source).toBe(pctSvg(40, false))
-  expect(svg?.props.alt).toBe('進捗率 40%')
-  expect(pctSvg(40, false)).toContain('>40</text>')
-  // 0 は塗りなし、100 は枠の中いっぱい
-  expect(pctSvg(0, false).match(/<rect/g)?.length).toBe(1)
-  expect(pctSvg(100, true)).toContain('width="30.0"')
+  expect(svg?.props.source).toBe(badgeSvg(40, 'high', false))
+  expect(svg?.props.width).toBe(48)
+  expect(svg?.props.alt).toBe('優先度 高・進捗率 40%')
+  expect(await ui.find({ text: /│/ })).toBeUndefined()
+  // 片方を切ると、残りの分の幅だけになる
+  await ui.press({ key: 'pri-btn' })
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(badgeSvg(40, undefined, false))
+  await ui.press({ key: 'pri-btn' })
+  await ui.press({ key: 'pct-btn' })
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(badgeSvg(null, 'high', false))
+  expect((await ui.find({ type: 'Svg' }))?.props.width).toBe(16)
   await ui.unmount()
+  expect(badgeSvg(40, 'mid', false)).toContain('>40</text>')
+  // 進捗率が無い行は枠だけ、0 は塗りなし、100 はバーの右端まで
+  expect(badgeSvg(undefined, 'mid', false).match(/<text/g)?.length).toBe(1)
+  expect(badgeSvg(0, undefined, false)).not.toContain('width="0.0"')
+  expect(badgeSvg(100, 'mid', true)).toContain('<rect x="16" width="32.0"')
 })
 
 test('確認済み：バーに重ねた間だけ出し、進捗率を切ったときとモバイルではいつも出す', async ($, on) => {
