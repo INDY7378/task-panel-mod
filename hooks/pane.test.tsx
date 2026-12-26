@@ -358,6 +358,7 @@ test('下線バー：優先度は行の頭、進捗率は題の下。切ると�
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const head = JSON.stringify(await ui.find({ key: 'head-p1' }))
   expect(head).toContain('優先度 高')
+  expect(head).toContain('"alignSelf":"flex-end"') // 下端をバーとそろえる
   expect(head).not.toContain('進捗率')
   const col = JSON.stringify(await ui.find({ key: 'pct-p1' }))
   expect((await ui.find({ key: 'under-p1' }))?.props.width).toBe('100%')

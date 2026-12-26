@@ -657,14 +657,14 @@ export function meterSvg(used: number, passed: number, proj: number | null, widt
 }
 /** 下線バーの形の行の頭：状態の色の線と、優先度のマス */
 const LINE_W = 3
-const HEAD_H = 20
+const HEAD_H = 22 // 行（題とバーで約 24）より少し低くし、上下の行の頭と離す
 export function headSvg(status: TaskStatus, pri: Priority | undefined, dim: boolean): string {
   const w = LINE_W + (pri ? PRI_W : 0)
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${HEAD_H}" width="${w}" height="${HEAD_H}"${dim ? ' opacity="0.6"' : ''}>`,
     pri ? `<rect x="${LINE_W}" width="${PRI_W}" height="${HEAD_H}" fill="${PRI_FILL[pri]}"/>` : '',
     `<rect width="${LINE_W}" height="${HEAD_H}" fill="${COLOR[status]}"/>`,
-    pri ? `<text x="${LINE_W + PRI_W / 2}" y="14" text-anchor="middle" font-family="Segoe UI, Yu Gothic UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.65" stroke-width="2" stroke-linejoin="round" paint-order="stroke">${PRI_LABEL[pri]}</text>` : '',
+    pri ? `<text x="${LINE_W + PRI_W / 2}" y="15" text-anchor="middle" font-family="Segoe UI, Yu Gothic UI, system-ui, sans-serif" font-size="11" font-weight="600" fill="#ffffff" stroke="#000000" stroke-opacity="0.65" stroke-width="2" stroke-linejoin="round" paint-order="stroke">${PRI_LABEL[pri]}</text>` : '',
     '</svg>',
   ].join('')
 }
@@ -1121,7 +1121,7 @@ export const register: Register = (on, options) => {
               ) : null,
               <Box key={t.id} flexDirection="row" gap={0} alignItems={isUnder ? 'center' : undefined}>
                 {isUnder && Svg && (
-                  <Box key={'head-' + t.id} flexShrink={0}>
+                  <Box key={'head-' + t.id} flexShrink={0} alignSelf="flex-end">
                     <Svg source={headSvg(t.status, isPri ? t.priority ?? 'mid' : undefined, t.status === 'done')} width={LINE_W + (isPri ? PRI_W : 0)} height={HEAD_H} alt={isPri ? `優先度 ${PRI_LABEL[t.priority ?? 'mid']}` : LABEL[t.status]} />
                   </Box>
                 )}
