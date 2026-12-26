@@ -1067,24 +1067,24 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    // 上の段：状態ごとの件数。字の大きさは一覧の状態の見出しと同じ
+    // 上の段：状態ごとの件数。入力欄の上の 1 行と同じ形・同じ大きさにする
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
     const pills = (
       <Box flexDirection="row" gap={2} alignItems="center">
         {(['doing', 'check', 'hold', 'todo'] as TaskStatus[]).map(st => (
-          <Box key={st} flexDirection="row" gap={1} alignItems="center">
+          <Box key={'pb-' + st}>
             <Button key={'pn-' + st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
-              <Text color={COLOR[st]} size="caption" weight="bold" tabular>{String(cnt(st))}</Text>
-            </Button>
-            <Button key={'pl-' + st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
-              <Text dimColor size="caption">{LABEL[st]}</Text>
+              <Text size="footnote">
+                <Text color={COLOR[st]} weight="bold">{String(cnt(st))}</Text>
+                <Text dimColor> {LABEL[st]}</Text>
+              </Text>
             </Button>
           </Box>
         ))}
-        <Box key="rest" flexDirection="row" gap={1} alignItems="center">
-          <Text color="#4a90d9" size="caption" weight="bold" tabular>{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
-          <Text dimColor size="caption">残り</Text>
-        </Box>
+        <Text key="rest" size="footnote">
+          <Text color="#4a90d9" weight="bold">{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
+          <Text dimColor> 残り</Text>
+        </Text>
       </Box>
     )
 
@@ -1099,12 +1099,12 @@ export const register: Register = (on, options) => {
               (g.s === undefined && (i === 0 || g.list[i - 1]?.status !== t.status)) ? (
                 <Box key={'sh-' + t.id} flexDirection="row" gap={1}>
                   <Button key={'sq-' + t.id} plain hover={{ underline: true }} onPress={() => quoteAll($, t.status, g.list.filter(x => x.status === t.status))}>
-                    <Text color={COLOR[t.status]} size="caption">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
+                    <Text color={COLOR[t.status]} size="footnote">{`  ${LABEL[t.status]} ${g.list.filter(x => x.status === t.status).length}`}</Text>
                   </Button>
                   {t.status === 'done' && !isHide && (
                     <Box key={'sseen-box-' + g.key}>
                       <Button key={'sseen-' + g.key} plain hover={{ underline: true }} onPress={() => markSeen($, g.list.filter(x => x.status === 'done'))}>
-                        <Text color="#4a90d9" size="caption">既読</Text>
+                        <Text color="#4a90d9" size="footnote">既読</Text>
                       </Button>
                     </Box>
                   )}
@@ -1185,20 +1185,20 @@ export const register: Register = (on, options) => {
             // セッションの区切り：線と空きの行の代わりに、見出しの行を帯にする
             <Box key={'sbar-' + g.o} flexDirection="row" gap={1} paddingX={1} alignItems="center" backgroundColor={e.surface === 'terminal' ? 'userMessageBackground' : 'promptBorder'}>
               <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>
-                <Text weight="semibold" size="caption">{`${foldList.includes(g.o) ? '▸' : '▾'} ${g.o}`}</Text>
+                <Text weight="semibold" size="footnote">{`${foldList.includes(g.o) ? '▸' : '▾'} ${g.o}`}</Text>
               </Button>
-              <Text dimColor size="caption">{g.n}</Text>
+              <Text dimColor size="footnote">{g.n}</Text>
             </Box>
             ) : (
             <Box flexDirection="row" gap={1} marginBottom={0}>
               <Button key={"all-" + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s!, g.list)}>
-                <Text color={COLOR[g.s!]} size="caption" weight="semibold">{LABEL[g.s!]}</Text>
+                <Text color={COLOR[g.s!]} size="footnote" weight="semibold">{LABEL[g.s!]}</Text>
               </Button>
-              <Text dimColor size="caption">{g.list.length}</Text>
+              <Text dimColor size="footnote">{g.list.length}</Text>
               {g.s === 'done' && !isHide && (
                 <Box key="seen-box">
                   <Button key="seen-btn" plain hover={{ underline: true }} onPress={() => markSeen($, g.list)}>
-                    <Text color="#4a90d9" size="caption">既読</Text>
+                    <Text color="#4a90d9" size="footnote">既読</Text>
                   </Button>
                 </Box>
               )}
@@ -1364,7 +1364,7 @@ export const register: Register = (on, options) => {
       .filter(g => g.list.length > 0)
     return (
       <Box flexDirection="column" rowGap="xs">
-        <Box flexDirection="row" gap={2}>
+        <Box flexDirection="row" gap={2} alignItems="center">
           <Box key="band-head">
             <Button key="band-toggle" plain hover={{ underline: true }} onPress={() => update($, bandOpen, v => !v)}>
               <Text weight="semibold" size="footnote">{isOpen ? 'タスク ▾' : 'タスク ▸'}</Text>
