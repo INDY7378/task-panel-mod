@@ -331,3 +331,22 @@ test('セッション別：水平線の代わりに、見出しの行を帯に�
   expect((await ui.find({ key: 'sbar-乙' }))?.props.backgroundColor).toBe('promptBorder')
   await ui.unmount()
 })
+
+test('入力欄の上：状態の区切りは線でなく、見出しの色', async ($, on) => {
+  await start($, on)
+  const p = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  if (!(await p.find({ key: 'band-btn' }))) await p.press({ key: 'opt-btn' })
+  const mountBand = () => $.ui.mount({ plugin: 'task-panel-mod', component: 'AbovePrompt', props: { hasSurvey: false }, surface: 'desktop' } as unknown as Parameters<typeof $.ui.mount>[0])
+  let ui = await mountBand()
+  if (!(await ui.find({ key: 'band-toggle' }))) {
+    await ui.unmount()
+    await p.press({ key: 'band-btn' })
+    ui = await mountBand()
+  }
+  await ui.press({ key: 'band-toggle' })
+  expect((await ui.find({ key: 'gh-doing' }))?.props.backgroundColor).toBe('#e5c07b')
+  expect((await ui.find({ key: 'gh-hold' }))?.props.backgroundColor).toBe('#e06c75')
+  expect(await ui.find({ text: /─/ })).toBeUndefined()
+  await ui.unmount()
+  await p.unmount()
+})

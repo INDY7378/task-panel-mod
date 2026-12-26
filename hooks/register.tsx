@@ -1267,7 +1267,7 @@ export const register: Register = (on, options) => {
       .map(s => ({ s, list: shown.filter(t => t.status === s) }))
       .filter(g => g.list.length > 0)
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" rowGap="xs">
         <Box flexDirection="row" gap={2}>
           <Box key="band-head">
             <Button key="band-toggle" plain hover={{ underline: true }} onPress={() => update($, bandOpen, v => !v)}>
@@ -1286,13 +1286,12 @@ export const register: Register = (on, options) => {
           </Text>
         </Box>
         {isOpen &&
-          groups.map((g, i) => (
-            <Box key={'gw-' + g.s} flexDirection="column">
-            <Text key={'sep-' + g.s} dimColor size="footnote" wrap="clip">{'─'.repeat(200)}</Text>
-            <Box key={'g-' + g.s} flexDirection="row" gap={1}>
-              <Box key={'gh-' + g.s} width={8} flexShrink={0}>
+          groups.map(g => (
+            // 状態の区切り：線の代わりに、左の見出しを状態の色で塗る（作業が折り返しても、まとまりの高さいっぱいに続く）
+            <Box key={'g-' + g.s} flexDirection="row" gap={1} alignItems="stretch">
+              <Box key={'gh-' + g.s} width={9} flexShrink={0} justifyContent="center" alignItems="center" backgroundColor={COLOR[g.s]}>
                 <Button key={'ball-' + g.s} plain hover={{ underline: true }} onPress={() => quoteAll($, g.s, g.list)}>
-                  <Text size="footnote" color={COLOR[g.s]} weight="semibold">{LABEL[g.s]}</Text>
+                  <Text size="footnote" color="#1a1a1a" weight="semibold">{LABEL[g.s]}</Text>
                 </Button>
               </Box>
               <Box key={'gl-' + g.s} flexDirection="row" flexWrap="wrap" flexGrow={1} flexShrink={1} columnGap={1}>
@@ -1307,7 +1306,6 @@ export const register: Register = (on, options) => {
                 </Box>
               ))}
               </Box>
-            </Box>
             </Box>
           ))}
       </Box>
