@@ -313,7 +313,7 @@ test('使用量の帯：経過を上・見込みを下に、印と数字で書�
 test('コンテキストの帯に、自動圧縮が始まる位置を出す', async ($, on) => {
   await start($, on)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const svg = await ui.find({ type: 'Svg' })
+  const svg = (await ui.findAll({ type: 'Svg' })).find(x => String(x.props.alt).startsWith('コンテキスト'))
   expect(svg?.props.alt).toBe('コンテキスト 50%・自動圧縮 360k')
   expect(svg?.props.source).toContain('自動圧縮 360k▲')
   expect(svg?.props.height).toBe(26)
@@ -374,4 +374,34 @@ test('下線バー：優先度は行の頭、進捗率は題の下。切ると�
   expect(headSvg('check', undefined, false)).not.toContain('<text')
   expect(underColor(50, true)).toMatch(/^#[0-9a-f]{6}$/)
   expect(underColor(50, true)).not.toBe(underColor(50, false))
+})
+
+test('ツールチップ：欄に収まらないメモと題だけに付く', async ($, on) => {
+  const long = '長いメモ'.repeat(20)
+  await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'doing', pct: 40, note: long }, { id: 'p2', title: '別の作業', status: 'doing', pct: 10, note: '短い' }] }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const a = JSON.stringify(await ui.find({ key: 'note-p1' }))
+  expect(a).toContain('"position":"absolute"')
+  expect(await ui.findAll({ type: 'Text', text: long })).toHaveLength(2) // 行の字とツールチップ
+  expect(a).toContain('"hover":{"display":"flex"}')
+  expect(JSON.stringify(await ui.find({ key: 'note-p2' }))).not.toContain('"position":"absolute"')
+  expect(JSON.stringify(await ui.find({ key: 'pct-p1' }))).not.toContain('"position":"absolute"')
+  await ui.unmount()
+})
+
+test('表示設定：デスクトップは重ねて出すメニュー、モバイルは押して並べる', async ($, on) => {
+  await start($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const box = JSON.stringify(await ui.find({ key: 'opt-box' }))
+  expect(box).toContain('"position":"absolute"')
+  expect(box).toContain('■ メモ')
+  await ui.press({ key: 'note-btn' })
+  expect(JSON.stringify(await ui.find({ key: 'opt-box' }))).toContain('□ メモ')
+  await ui.unmount()
+  const m = await $.ui.mount({ ...PANE, surface: 'mobile' })
+  expect(await m.find({ key: 'opt-box' })).toBeUndefined()
+  expect(await m.find({ key: 'note-btn' })).toBeUndefined()
+  await m.press({ key: 'opt-btn' })
+  expect(await m.find({ key: 'note-btn' })).toBeTruthy()
+  await m.unmount()
 })

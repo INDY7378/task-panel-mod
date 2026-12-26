@@ -1054,6 +1054,18 @@ export const register: Register = (on, options) => {
     const rowTitleW = Math.min(titleW + 5, Math.max(12, lay.colW - restW))
 
 
+    // 欄に収まらない題・メモは、マウスを重ねた間だけ行の上に全文を出す（字の幅は概算なので、切れそうな物には広めに出す）
+    // 下に出すと一覧の最後の行がパネルの外へ切れるので、上に出す。key 付きの箱の中に置く
+    const TIP_BG = '#2b3040'
+    const isHover = e.surface !== 'mobile'
+    const noteW = lay.colW - rowTitleW - restW + (showNote ? 13 : 0) - 1
+    const isCut = (text: string, w: number) => isHover && cells(text) * 1.1 > w
+    const tip = (text: string, side: 'left' | 'right') => (
+      <Box position="absolute" bottom={1.5} left={side === 'left' ? 0 : undefined} right={side === 'right' ? 0 : undefined} width={Math.max(10, Math.min(lay.colW - 4, Math.ceil(cells(text) * 1.15) + 3))} paddingX={1} backgroundColor={TIP_BG} display="none" hover={{ display: 'flex' }}>
+        <Text color="#f2f2f2" size="footnote" wrap="wrap">{text}</Text>
+      </Box>
+    )
+
     // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
     const pills = (
@@ -1153,6 +1165,7 @@ export const register: Register = (on, options) => {
                       {okButton(t)}
                     </Box>
                   )}
+                  {isCut(t.title, rowTitleW - (isUnder ? (isPct ? 5 : 1) : 2)) && tip(t.title, 'left')}
                 </Box>
                 {!isUnder && (isPri || isPct) && (
                 <Box key={'pct-' + t.id} flexDirection="row" marginLeft={1} flexShrink={0} alignItems="center">
@@ -1179,8 +1192,12 @@ export const register: Register = (on, options) => {
                 {showNote && !isPri && !isPct && <Text dimColor>│ </Text>}
                 {showNote && t.note && (
                   // 空白の字だけでは画面で詰まるので、余白で離す
-                  <Box key={'note-' + t.id} flexGrow={1} flexShrink={1} marginLeft={isPri || isPct ? 1 : 0}>
-                    <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
+                  // 幅 0 から残りの幅へ広げる（字の長さで広がって、パネルの外へ出ないように）
+                  <Box key={'note-' + t.id} width={0} minWidth={0} flexGrow={1} flexShrink={1} marginLeft={isPri || isPct ? 1 : 0}>
+                    <Box width="100%" overflow="hidden">
+                      <Text dimColor size="footnote" wrap="truncate-end">{t.note}</Text>
+                    </Box>
+                    {isCut(t.note, noteW) && tip(t.note, 'right')}
                   </Box>
                 )}
               </Box>,
@@ -1242,8 +1259,44 @@ export const register: Register = (on, options) => {
         )}
       </Box>
     )
-    const optBtn = (
+    const optItems: { key: string; pref: PrefKey; on: boolean; label: string }[] = [
+      { key: 'usage-btn', pref: 'showUsage', on: isUsage, label: '使用量' },
+      { key: 'count-btn', pref: 'showCount', on: isCount, label: '件数' },
+      { key: 'pri-btn', pref: 'showPri', on: isPri, label: '優先度' },
+      { key: 'pct-btn', pref: 'showPct', on: isPct, label: '進捗率' },
+      { key: 'under-btn', pref: 'underBar', on: isUnderOn, label: '下線バー' },
+      { key: 'note-btn', pref: 'note', on: showNote, label: 'メモ' },
+      { key: 'hide-btn', pref: 'autoHide', on: isHide, label: '完了の自動非表示' },
+      { key: 'ses-btn', pref: 'bySession', on: isBySes, label: 'セッション別' },
+      { key: 'mine-btn', pref: 'mine', on: isMine, label: 'このセッションのみ' },
+      { key: 'band-btn', pref: 'band', on: isBand, label: '入力欄の上' },
+    ]
+    // デスクトップ：ボタンにマウスを重ねた間だけ、下に縦のメニューを出す。低い置き場では 2 列にする
+    // ほかの画面（重ねる操作の無いモバイルなど）：押すと、見出しの下にボタンを並べる
+    const isMenu = e.surface === 'desktop'
+    const is2col = bodyRows > 0 && bodyRows < 16
+    const optBtn = isMenu ? (
+      <Box key="opt-box">
+        <Button key="opt-btn" variant="secondary" onPress={() => {}}><Text dimColor>表示設定 ▾</Text></Button>
+        <Box position="absolute" top={1.2} right={0} width={is2col ? 42 : 21} flexDirection={is2col ? 'row' : 'column'} flexWrap={is2col ? 'wrap' : undefined} paddingX={1} paddingY={0.3} backgroundColor={TIP_BG} display="none" hover={{ display: 'flex' }}>
+          {optItems.map(o => (
+            <Box key={'mi-' + o.key} width={is2col ? 20 : undefined} flexShrink={0}>
+              <Button key={o.key} plain hover={{ underline: true }} onPress={() => togglePref($, o.pref)}>
+                <Text color={o.on ? ON_COLOR : '#a0a4ac'} weight={o.on ? 'semibold' : undefined}>{`${o.on ? '■' : '□'} ${o.label}`}</Text>
+              </Button>
+            </Box>
+          ))}
+        </Box>
+      </Box>
+    ) : (
       <Button key="opt-btn" variant="secondary" onPress={() => togglePref($, 'showOpts')}><Text dimColor={!isOpts}>{isOpts ? '表示設定 ▴' : '表示設定 ▾'}</Text></Button>
+    )
+    const optsRow = !isMenu && isOpts && (
+      <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
+        {optItems.map(o => (
+          <Button key={o.key} variant="secondary" onPress={() => togglePref($, o.pref)}><Text color={o.on ? ON_COLOR : undefined} dimColor={!o.on} weight={o.on ? 'semibold' : undefined}>{o.label}</Text></Button>
+        ))}
+      </Box>
     )
     const compactBtn = (
       <Button key="compact-btn" variant="secondary" onPress={() => compactNow($)}><Text dimColor>Compact</Text></Button>
@@ -1257,32 +1310,19 @@ export const register: Register = (on, options) => {
         {btn}
       </Box>
     )
-    const optsRow = isOpts && (
-      <Box key="opts" flexDirection="row" gap={1} flexWrap="wrap" justifyContent="flex-start">
-        <Button key="usage-btn" variant="secondary" onPress={() => togglePref($, 'showUsage')}><Text color={isUsage ? ON_COLOR : undefined} dimColor={!isUsage} weight={isUsage ? 'semibold' : undefined}>使用量</Text></Button>
-        <Button key="count-btn" variant="secondary" onPress={() => togglePref($, 'showCount')}><Text color={isCount ? ON_COLOR : undefined} dimColor={!isCount} weight={isCount ? 'semibold' : undefined}>件数</Text></Button>
-        <Button key="pri-btn" variant="secondary" onPress={() => togglePref($, 'showPri')}><Text color={isPri ? ON_COLOR : undefined} dimColor={!isPri} weight={isPri ? 'semibold' : undefined}>優先度</Text></Button>
-        <Button key="pct-btn" variant="secondary" onPress={() => togglePref($, 'showPct')}><Text color={isPct ? ON_COLOR : undefined} dimColor={!isPct} weight={isPct ? 'semibold' : undefined}>進捗率</Text></Button>
-        <Button key="under-btn" variant="secondary" onPress={() => togglePref($, 'underBar')}><Text color={isUnderOn ? ON_COLOR : undefined} dimColor={!isUnderOn} weight={isUnderOn ? 'semibold' : undefined}>下線バー</Text></Button>
-        <Button key="note-btn" variant="secondary" onPress={() => togglePref($, 'note')}><Text color={showNote ? ON_COLOR : undefined} dimColor={!showNote} weight={showNote ? 'semibold' : undefined}>メモ</Text></Button>
-        <Button key="hide-btn" variant="secondary" onPress={() => togglePref($, 'autoHide')}><Text color={isHide ? ON_COLOR : undefined} dimColor={!isHide} weight={isHide ? 'semibold' : undefined}>完了の自動非表示</Text></Button>
-        <Button key="ses-btn" variant="secondary" onPress={() => togglePref($, 'bySession')}><Text color={isBySes ? ON_COLOR : undefined} dimColor={!isBySes} weight={isBySes ? 'semibold' : undefined}>セッション別</Text></Button>
-        <Button key="mine-btn" variant="secondary" onPress={() => togglePref($, 'mine')}><Text color={isMine ? ON_COLOR : undefined} dimColor={!isMine} weight={isMine ? 'semibold' : undefined}>このセッションのみ</Text></Button>
-        <Button key="band-btn" variant="secondary" onPress={() => togglePref($, 'band')}><Text color={isBand ? ON_COLOR : undefined} dimColor={!isBand} weight={isBand ? 'semibold' : undefined}>入力欄の上</Text></Button>
-      </Box>
-    )
     const foot = <Text dimColor size="caption">{isHide ? `完了は ${b.doneHideMinutes} 分後に非表示` : '完了は既読まで表示'}</Text>
     const errLine = b.error && <Text color={COLOR.hold} size="footnote">{b.error}</Text>
     if (lay.wide) {
       // 横長：左に見出し・件数・ボタンを 1 行にまとめ、その下に一覧を何列かで並べる。右に使用量
       return (
         <Box flexDirection="row" gap={COL_GAP}>
-          <Box key="w-tasks" flexDirection="column" gap={1} flexGrow={1} flexShrink={1}>
-            {head('h-tasks', 'タスク', optBtn, isCount && pills)}
-            {optsRow}
-            {errLine}
-            {list}
+          {/* 後に書いた物ほど手前に描かれる。メニューが一覧の手前に出るよう、下から順に書いて逆向きに並べる */}
+          <Box key="w-tasks" flexDirection="column-reverse" justifyContent="flex-end" gap={1} flexGrow={1} flexShrink={1}>
             {foot}
+            {list}
+            {errLine}
+            {optsRow}
+            {head('h-tasks', 'タスク', optBtn, isCount && pills)}
           </Box>
           {isUsage && (
             <Box key="w-usage" flexDirection="column" gap={1} width={lay.usageCols} flexShrink={0}>
@@ -1294,15 +1334,16 @@ export const register: Register = (on, options) => {
       )
     }
     return (
-      <Box flexDirection="column" gap={1}>
-        {isUsage && head('h-usage', '使用量', compactBtn)}
-        {isUsage && usageBox}
-        {head('h-tasks', 'タスク', optBtn)}
-        {optsRow}
-        {isCount && pills}
-        {errLine}
-        {list}
+      // 横長と同じく、メニューが一覧の手前に出るよう、下から順に書いて逆向きに並べる
+      <Box flexDirection="column-reverse" justifyContent="flex-end" gap={1}>
         {foot}
+        {list}
+        {errLine}
+        {isCount && pills}
+        {optsRow}
+        {head('h-tasks', 'タスク', optBtn)}
+        {isUsage && usageBox}
+        {isUsage && head('h-usage', '使用量', compactBtn)}
       </Box>
     )
   })
