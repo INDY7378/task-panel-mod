@@ -1056,7 +1056,6 @@ export const register: Register = (on, options) => {
         {shown.length === 0 && <Text dimColor size="footnote">作業なし</Text>}
         {(isBySes ? sgroups.map(sg => ({ key: 'o:' + sg.o, s: undefined as TaskStatus | undefined, o: sg.o, list: foldList.includes(sg.o) ? [] : sg.list, n: sg.list.length })) : groups.map(g => ({ key: g.s, s: g.s as TaskStatus | undefined, o: '', list: g.list, n: g.list.length }))).map((g, gi) => (
           <Box key={g.key} flexDirection="column" width={lay.wide ? lay.colW : undefined} flexShrink={0}>
-            {g.s === undefined && <Text key={'sep-' + g.key} dimColor>{'─'.repeat(Math.max(1, lay.colW))}</Text>}
             {g.s === undefined ? (
             <Box flexDirection="row" gap={1} marginBottom={0}>
               <Button key={'fold-' + g.o} plain hover={{ underline: true }} onPress={() => toggleFold($, g.o)}>

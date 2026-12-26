@@ -317,3 +317,16 @@ test('コンテキストの帯に、自動圧縮が始まる位置を出す', as
   expect(svg?.props.height).toBe(26)
   await ui.unmount()
 })
+
+test('セッション別：まとまりの間に水平線を出さない', async ($, on) => {
+  await start($, on, { file: () => JSON.stringify({ tasks: [{ id: 'p1', title: '作業', status: 'doing', owner: '甲' }, { id: 'p2', title: '別の作業', status: 'doing', owner: '乙' }] }) })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  if (!(await ui.find({ key: 'fold-甲' }))) {
+    await ui.press({ key: 'opt-btn' })
+    await ui.press({ key: 'ses-btn' })
+  }
+  expect(await ui.find({ key: 'fold-甲' })).toBeTruthy()
+  expect(await ui.find({ key: 'fold-乙' })).toBeTruthy()
+  expect(await ui.find({ text: /─/ })).toBeUndefined()
+  await ui.unmount()
+})
