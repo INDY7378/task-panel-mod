@@ -1067,22 +1067,22 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    // 上の段：大きな数字＋小さな言葉（使用量のペースと同じ落ち着いた見た目）
+    // 上の段：状態ごとの件数。字の大きさは一覧の状態の見出しと同じ
     const cnt = (st: TaskStatus) => shown.filter(t => t.status === st).length
     const pills = (
-      <Box flexDirection="row" gap={2} alignItems="flex-end">
+      <Box flexDirection="row" gap={2} alignItems="center">
         {(['doing', 'check', 'hold', 'todo'] as TaskStatus[]).map(st => (
-          <Box key={st} flexDirection="row" gap={1} alignItems="flex-end">
+          <Box key={st} flexDirection="row" gap={1} alignItems="center">
             <Button key={'pn-' + st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
-              <Text color={COLOR[st]} size="title" weight="bold" tabular>{String(cnt(st))}</Text>
+              <Text color={COLOR[st]} size="caption" weight="bold" tabular>{String(cnt(st))}</Text>
             </Button>
             <Button key={'pl-' + st} plain hover={{ underline: true }} onPress={() => quoteAll($, st, shown.filter(t => t.status === st))}>
               <Text dimColor size="caption">{LABEL[st]}</Text>
             </Button>
           </Box>
         ))}
-        <Box key="rest" flexDirection="row" gap={1} alignItems="flex-end">
-          <Text color="#4a90d9" size="title" weight="bold" tabular>{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
+        <Box key="rest" flexDirection="row" gap={1} alignItems="center">
+          <Text color="#4a90d9" size="caption" weight="bold" tabular>{String(cnt('doing') + cnt('check') + cnt('hold') + cnt('todo'))}</Text>
           <Text dimColor size="caption">残り</Text>
         </Box>
       </Box>
