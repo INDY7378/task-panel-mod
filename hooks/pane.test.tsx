@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { problems, boardText, badgeSvg, headSvg, underColor, meterSvg, meterH } from './register'
+import { pointerPath, problems, boardText, badgeSvg, headSvg, underColor, meterSvg, meterH } from './register'
 import type { Board } from '../types'
 import type { SessionContextBreakdown, RenderSurface, CommandRunInput } from 'claude-code'
 import type { TestBody } from 'claude-code/testing'
@@ -409,4 +409,67 @@ test('表示設定：デスクトップは重ねて出すメニュー、モバ�
   await m.press({ key: 'opt-btn' })
   expect(await m.find({ key: 'note-btn' })).toBeTruthy()
   await m.unmount()
+})
+
+// tasks-path.txt のあるフォルダ。読めるファイルを files に並べる
+async function startFiles($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], files: Record<string, string>) {
+  const norm = (x: string) => x.replace(/\\/g, '/')
+  const hit = (path: string) => Object.keys(files).find(k => norm(path) === k || (k.startsWith('.claude/') && norm(path).endsWith('/' + k) && !norm(path).includes('shared')))
+  on('fs.exists', (_, e) => ({ value: hit(e.path) !== undefined }))
+  const reads: string[] = []
+  const kv = new Map<string, unknown>()
+  on('fs.read', (_, e) => { reads.push(norm(e.path)); const k = hit(e.path); if (k === undefined) throw new Error('ENOENT'); return { value: files[k]! } })
+  on('store.get', (_, e) => ({ value: kv.get(e.key) }))
+  on('store.set', (_, e) => { kv.set(e.key, e.value); return { value: { isSet: true, version: 1 } } })
+  on('store.keys', () => ({ value: [...kv.keys()] }))
+  on('store.delete', (_, e) => { kv.delete(e.key); return { value: undefined } })
+  on('clock.every', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: Date.now() }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
+  on('command.register', () => ({ value: { command: 'task-panel-mod' } }))
+  on('session.id', () => ({ value: 'local_test' }))
+  on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], context: { tokens: 0, window: 1_000_000, percent: 0 } } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  const notes: string[] = []
+  on('prompt.submit', (_, e) => { notes.push((e.context ?? []).join('\n')); return { text: e.text } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'こんにちは' } as Parameters<typeof $.prompt.submit>[0])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  return { reads, note: notes.join('\n'), kv, ui }
+}
+const ONE = (title: string) => JSON.stringify({ tasks: [{ id: 'z1', title, status: 'doing' }] })
+
+test('読み先：tasks-path.txt があれば、指した先を読み、添え書きにもそのパスを出す', async ($, on) => {
+  const o = await startFiles($, on, { '.claude/tasks-path.txt': 'C:/shared/tasks.json\r\nメモ', 'C:/shared/tasks.json': ONE('共有の作業'), '.claude/tasks.json': ONE('手元の作業') })
+  expect(await o.ui.find({ text: /共有の作業/ })).toBeTruthy()
+  expect(await o.ui.find({ text: /手元の作業/ })).toBeUndefined()
+  expect(o.note).toContain('C:/shared/tasks.json')
+  await o.ui.unmount()
+})
+
+test('読み先：tasks-path.txt が無ければ、作業フォルダの一覧を読む', async ($, on) => {
+  const o = await startFiles($, on, { '.claude/tasks.json': ONE('手元の作業') })
+  expect(await o.ui.find({ text: /手元の作業/ })).toBeTruthy()
+  expect(o.note).toContain('（.claude/tasks.json。')
+  await o.ui.unmount()
+})
+
+test('読み先：指した先が無ければ、パスをエラーに出し、最初の洗い出しを始めない', async ($, on) => {
+  const o = await startFiles($, on, { '.claude/tasks-path.txt': 'C:/shared/none.json', '.claude/tasks.json': ONE('手元の作業') })
+  expect(await o.ui.find({ text: /読み込み不可：C:\/shared\/none\.json/ })).toBeTruthy()
+  expect(await o.ui.find({ text: /手元の作業/ })).toBeUndefined()
+  expect(o.note).toContain('C:/shared/none.json')
+  expect(o.note).not.toContain('最初の準備')
+  expect(o.kv.has('initClaim')).toBe(false)
+  await o.ui.unmount()
+})
+
+test('読み先：tasks-path.txt は .json のフルパスだけを受け付ける', () => {
+  expect(pointerPath('\uFEFFC:\\a b\\tasks.json\n')).toBe('C:\\a b\\tasks.json')
+  expect(pointerPath('/home/a/tasks.json')).toBe('/home/a/tasks.json')
+  expect(pointerPath('\n')).toBe('')
+  for (const bad of ['\\\\host\\s\\tasks.json', '//host/s/tasks.json', '../tasks.json', 'C:/a/settings.txt']) expect(pointerPath(bad)).toBeUndefined()
 })

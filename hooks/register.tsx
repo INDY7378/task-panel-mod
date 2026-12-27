@@ -6,9 +6,35 @@ import { taskIdsIn, pickCurrent, startRow, parseCommit, isCommitCmd, commitRow, 
 import type { Row } from './auto'
 
 // 作業の一覧（Claude が書きかえる JSON）。場所は設定（userConfig の file）で変えられる。
-// 設定が空なら、開いているフォルダの .claude/tasks.json を読む
+// 設定が空なら、開いているフォルダの .claude/tasks-path.txt の 1 行目が指すファイル、それも無ければ .claude/tasks.json を読む
 const DEFAULT_FILE = '.claude/tasks.json'
+const POINTER = '.claude/tasks-path.txt'
 let FILE = DEFAULT_FILE
+/** 設定 file で決まっているか（決まっていれば tasks-path.txt は見ない） */
+let FILE_FIXED = false
+/** tasks-path.txt で決まっているか */
+let FILE_POINTED = false
+let POINTER_BAD = false
+/**
+ * tasks-path.txt の 1 行目を読む。空なら ''、使えない指定なら undefined。
+ * clone したリポジトリに入っていることもあるので、.json のフルパスだけを受け付け、ネットワークの場所（\\ や //）は断る
+ */
+export function pointerPath(text: string): string | undefined {
+  const line = (text.replace(/^\uFEFF/, '').split(/\r?\n/)[0] ?? '').trim()
+  if (line === '') return ''
+  const isFull = /^[A-Za-z]:[\\/]/.test(line) || /^\/(?!\/)/.test(line)
+  return isFull && line.length <= 400 && /\.json$/i.test(line) && !/[\u0000-\u001f<>|"*?]/.test(line) ? line : undefined
+}
+/** 読み先を決める。tasks-path.txt を一時的に読めないときは、今の読み先のままにする（別の一覧に書かないため） */
+async function resolveFile($: EngineInterface): Promise<void> {
+  if (FILE_FIXED) return
+  try {
+    const at = (await $.fs.exists(POINTER)) ? pointerPath(String(await $.fs.read(POINTER))) : ''
+    POINTER_BAD = at === undefined
+    FILE_POINTED = !!at
+    FILE = at || DEFAULT_FILE
+  } catch {}
+}
 const PANE = 'task-panel-mod'
 const TITLE = 'タスク管理'
 const EMPTY: Board = { doneHideMinutes: 5, tasks: [] }
@@ -511,14 +537,18 @@ async function load($: EngineInterface): Promise<void> {
     }
   } catch {}
   let next: Board
+  await resolveFile($)
   try {
+    if (POINTER_BAD) throw new Error('pointer')
     await pruneDone($, new Set())
     next = parse(await $.fs.read(FILE))
     if (NEEDS_INIT || (await $.store.get('initDone')) !== true) await $.store.set('initDone', true)
     NEEDS_INIT = false
   } catch {
-    next = { ...EMPTY, error: '一覧のファイルの読み込み不可：' + FILE }
-    if (!NEEDS_INIT && (await $.store.get('initDone')) !== true) {
+    next = { ...EMPTY, error: POINTER_BAD ? `${POINTER} の 1 行目が不正：.json のフルパスを指定` : '一覧のファイルの読み込み不可：' + FILE }
+    // 場所の指定があるのに読めないのは、入れた直後ではなく指定の問題なので、最初の洗い出しは始めない
+    if (FILE_POINTED || POINTER_BAD) NEEDS_INIT = false
+    else if (!NEEDS_INIT && (await $.store.get('initDone')) !== true) {
       // 最初の洗い出しは 1 つのセッションだけが受け持つ（先に手を挙げたセッション）
       let mineClaim = (await $.store.get('initClaim')) === MY_ID
       if (!mineClaim) {
@@ -876,6 +906,9 @@ async function autoCommit($: EngineInterface, command: string, stdout: string): 
 export const register: Register = (on, options) => {
   const f = typeof options?.file === 'string' ? options.file.trim() : ''
   FILE = f !== '' ? f : DEFAULT_FILE
+  FILE_FIXED = f !== ''
+  FILE_POINTED = false
+  POINTER_BAD = false
   const kd = Number(options?.keepDays)
   DONE_KEEP_DAYS = Number.isFinite(kd) && kd > 0 ? kd : 30
   KEEP_ON = options?.keepGoing === true
