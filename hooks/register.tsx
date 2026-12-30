@@ -132,10 +132,15 @@ const PRI_ORDER: Record<Priority, number> = { high: 0, mid: 1, low: 2 }
 const isStatus = (v: unknown): v is TaskStatus => v === 'doing' || v === 'check' || v === 'todo' || v === 'hold' || v === 'done'
 
 function parse(text: string): Board {
-  const raw = JSON.parse(text) as Record<string, unknown>
+  const json = JSON.parse(text) as unknown
+  // 正しい形は {"tasks":[…]}。行の配列だけで書かれたファイルも同じように読む
+  const raw = (Array.isArray(json) ? { tasks: json } : json && typeof json === 'object' ? json : {}) as Record<string, unknown>
+  // 行の配列が無ければ、空の一覧に見せずに形の間違いを知らせる
+  if (!Array.isArray(raw.tasks)) return { ...EMPTY, error: `一覧のファイルの形が不正：{"tasks":[…]} の形で指定（${FILE}）` }
   const min = Number(raw.doneHideMinutes)
   const tasks: Task[] = []
-  for (const t of Array.isArray(raw.tasks) ? raw.tasks : []) {
+  for (const t of raw.tasks) {
+    if (!t || typeof t !== 'object') continue
     const o = t as Record<string, unknown>
     if (typeof o.title !== 'string' || !isStatus(o.status)) continue
     tasks.push({
@@ -186,6 +191,7 @@ function keepText(): string {
   return [
     '# タスク管理（task-panel-mod）',
     `利用者は作業の一覧（${FILE}。相対の場所なら作業フォルダから）をパネルで見ている。このセッションで利用者に依頼された作業は、1 回で終わる確認や調査（例：PR を見て）も含めて、必ずこの一覧に書いて管理する（あいさつや雑談だけは書かない）。1 回で終わった作業は、done と doneAt を付けた 1 行でよい。`,
+    '- ファイル全体の形は {"doneHideMinutes":5,"tasks":[行, …]}。行の配列だけのファイルにしない。ファイルが無ければ、この形で作る。',
     `- 作業を始める前に、まず行を追加する（1 回で終わる作業も、先に doing で書く。終わってから書くのは不可）。id は短く重複しない値、status は doing、owner はこのセッションの名前、session は "${MY_ID}"、pct・title・note も書く。`,
     '- 黄色（実行中）の表示はパネルが自動で決める。active は書かなくてよい。',
     '- priority は、利用者が「急ぎ」「最優先」と言えば high、「あとでいい」と言えば low、それ以外は必ず mid（自分の判断で high・low にしない）。',

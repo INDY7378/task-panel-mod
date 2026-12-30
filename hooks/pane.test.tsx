@@ -473,3 +473,16 @@ test('読み先：tasks-path.txt は .json のフルパスだけを受け付け�
   expect(pointerPath('\n')).toBe('')
   for (const bad of ['\\\\host\\s\\tasks.json', '//host/s/tasks.json', '../tasks.json', 'C:/a/settings.txt']) expect(pointerPath(bad)).toBeUndefined()
 })
+
+test('一覧の形：行の配列だけのファイルも読み、添え書きにファイル全体の形を書く', async ($, on) => {
+  const o = await startFiles($, on, { '.claude/tasks.json': '[null,{"id":"z1","title":"配列の作業","status":"doing"}]' })
+  expect(await o.ui.find({ text: /配列の作業/ })).toBeTruthy()
+  expect(o.note).toContain('{"doneHideMinutes":5,"tasks":[')
+  await o.ui.unmount()
+})
+
+test('一覧の形：行の配列が無ければ、空の一覧にせずエラーを出す', async ($, on) => {
+  const o = await startFiles($, on, { '.claude/tasks.json': '{"items":[]}' })
+  expect(await o.ui.find({ text: /一覧のファイルの形が不正/ })).toBeTruthy()
+  await o.ui.unmount()
+})
